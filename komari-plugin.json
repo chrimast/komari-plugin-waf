@@ -1,0 +1,31 @@
+{
+  "name": {
+    "zh_CN": "Komari WAF 总控",
+    "en": "Komari WAF Console"
+  },
+  "short": "waf-panel",
+  "description": {
+    "zh_CN": "在 Komari 中统一管理多台机器上的 waf-panel Agent：查看攻击日志与仪表盘、封禁与黑白名单、自动封禁（fail2ban）和拦截页面。",
+    "en": "Manage waf-panel agents on many machines from Komari: dashboard, attack logs, bans and IP lists, auto-ban (fail2ban) and block pages."
+  },
+  "author": "chrimast",
+  "version": "1.0.0",
+  "komari": ">=1.4.3",
+  "entry": "script.js",
+  "permissions": {
+    "node": true,
+    "allowRoutes": true,
+    "allowSystemRPC": false,
+    "timeout": 60
+  },
+  "pages": [
+    {
+      "file": "pages/admin.html",
+      "title": {
+        "zh_CN": "WAF 总控",
+        "en": "WAF Console"
+      },
+      "visibility": "admin"
+    }
+  ]
+}

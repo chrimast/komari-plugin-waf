@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>WAF 总控</title>
+<link rel="stylesheet" href="./leaflet.css"/>
+<style>
+:root{--bg:#f5f7fb;--card:#ffffff;--border:#d8dee9;--text:#1f2937;--muted:#667085;--primary:#2563eb;--danger:#dc2626;--success:#16a34a;--warning:#d97706;--radius:8px}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
+.sidebar{width:150px;background:#fff;padding:16px 0;border-right:1px solid var(--border);flex-shrink:0}
+.sidebar h2{padding:0 12px 16px;font-size:14px;color:#111827;border-bottom:1px solid var(--border);margin-bottom:10px}
+.sidebar a{display:block;padding:11px 20px;color:var(--muted);text-decoration:none;font-size:13px;transition:.2s;border-left:3px solid transparent;cursor:pointer;white-space:nowrap}
+.sidebar a:hover,.sidebar a.active{color:#111827;background:#eef4ff;border-left-color:var(--primary)}
+.main{flex:1;min-width:0;padding:24px;overflow-y:auto;max-height:100vh}
+h1{font-size:22px;margin-bottom:20px;color:#111827}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
+.card .label{font-size:12px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px}
+.card .value{font-size:28px;font-weight:700;color:#111827}
+.card .sub{font-size:12px;color:var(--muted);margin-top:4px}
+table{width:100%;border-collapse:collapse}th,td{padding:10px 14px;text-align:left;font-size:13px;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:600;background:#f8fafc;position:sticky;top:0}
+tr:hover td{background:#f8fafc}
+.badge{padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.badge-danger{background:rgba(224,49,49,.2);color:var(--danger)}.badge-success{background:rgba(47,158,68,.2);color:var(--success)}.badge-warn{background:rgba(240,140,0,.2);color:var(--warning)}
+.btn{padding:8px 16px;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;transition:.2s}
+.btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{opacity:.85}
+.btn-danger{background:var(--danger);color:#fff}.btn-sm{padding:4px 10px;font-size:12px}
+input,select,textarea{background:#fff;border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:6px;font-size:13px;outline:none;width:100%;max-width:100%;box-sizing:border-box}
+textarea{resize:vertical}
+input:focus,select:focus,textarea:focus{border-color:var(--primary)}
+.form-group{margin-bottom:16px}.form-group label{display:block;margin-bottom:6px;font-size:13px;color:var(--muted)}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.flex{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.section-title{font-size:15px;color:#111827;margin-bottom:14px}
+.table-scroll{width:100%;overflow-x:auto}
+.attack-log-table table{min-width:1180px;table-layout:fixed}
+.attack-log-table th:nth-child(1){width:160px}.attack-log-table th:nth-child(2){width:140px}.attack-log-table th:nth-child(3){width:140px}.attack-log-table th:nth-child(4){width:220px}.attack-log-table th:nth-child(5){width:200px}.attack-log-table th:nth-child(6){width:110px}.attack-log-table th:nth-child(7){width:120px}.attack-log-table th:nth-child(8){width:70px}
+.attack-log-table th,.attack-log-table td{vertical-align:middle}.attack-log-table td:nth-child(1),.attack-log-table td:nth-child(2),.attack-log-table td:nth-child(6),.attack-log-table td:nth-child(7),.attack-log-table td:nth-child(8){white-space:nowrap}
+.cell-clip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dashboard-top{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(360px,.95fr);gap:12px;align-items:stretch;margin-bottom:16px}.dashboard-map{height:560px;min-height:0;width:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:#eef2f7}.dashboard-side{display:grid;grid-template-rows:auto 1fr;gap:10px;min-width:0}.dashboard-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}.dashboard-stats .card,.dashboard-side>.card{min-width:0;padding:12px}.dashboard-stats .card .value{font-size:22px}.dashboard-stats .card .sub{font-size:11px}.dashboard-side>.dashboard-grid{display:contents}.dashboard-side>.dashboard-grid>.card{margin:0}.dashboard-side .geo-controls{grid-template-columns:auto 1fr;gap:7px 10px}.dashboard-side .geo-controls .form-group{margin-bottom:0}.dashboard-side .geo-controls .form-group:first-child{grid-column:1}.dashboard-side .geo-controls .form-group:nth-child(2){grid-column:2}.dashboard-side .geo-controls .form-group:last-child{grid-column:1/-1}.dashboard-side .btn{padding:6px 10px;font-size:12px}
+.dashboard-recent{margin-bottom:24px}
+.dashboard-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,.75fr);gap:16px;margin-bottom:24px;align-items:start}
+.geo-controls{display:grid;grid-template-columns:130px 180px minmax(220px,1fr);gap:12px;align-items:end}
+.geo-controls .form-group{margin-bottom:0}
+.toggle{width:44px;height:24px;border-radius:12px;position:relative;cursor:pointer;transition:.3s;display:inline-block}
+.toggle.on{background:var(--success)}.toggle.off{background:var(--border)}
+.toggle::after{content:'';position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.3s}
+.toggle.on::after{left:22px}
+.pagination{display:flex;gap:8px;margin-top:16px;justify-content:center;align-items:center;flex-wrap:wrap;clear:both}
+.pagination button{width:34px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:6px;cursor:pointer;font-size:12px;line-height:1;flex:0 0 34px}
+.pagination button.active{background:var(--primary);border-color:var(--primary);color:#fff}
+.pagination button:disabled{opacity:.4;cursor:default}
+.pagination .ellipsis{width:24px;text-align:center;color:var(--muted);flex:0 0 24px}
+.modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:1000}
+.modal{background:var(--card);border-radius:var(--radius);padding:24px;max-width:700px;width:90%;max-height:80vh;overflow-y:auto;border:1px solid var(--border)}
+.modal h3{margin-bottom:16px;color:#111827}.modal-close{float:right;cursor:pointer;color:var(--muted);font-size:20px;background:none;border:none}
+pre{background:#f8fafc;padding:12px;border-radius:6px;font-size:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+.toast{position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:8px;color:#fff;font-size:13px;z-index:2000;animation:slideUp .3s}
+.toast-success{background:var(--success)}.toast-error{background:var(--danger)}
+@keyframes slideUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+.loading{text-align:center;padding:40px;color:var(--muted)}.empty{text-align:center;padding:40px;color:var(--muted);font-size:14px}
+.autoban-hero{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:12px}.autoban-hero h1{margin-bottom:6px}.autoban-hero p{color:var(--muted);font-size:13px}.autoban-hero-actions{display:flex;gap:8px;flex-wrap:wrap}.autoban-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}.autoban-stat{background:#fff;border:1px solid var(--border);border-left:3px solid var(--primary);padding:10px 12px;border-radius:var(--radius)}.autoban-stat .value{font-size:20px;font-weight:700}.autoban-stat .label{font-size:12px;color:var(--muted);margin-bottom:4px}.autoban-policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px;align-items:start}.autoban-card{margin-bottom:10px}.autoban-card h3{font-size:15px;margin-bottom:3px}.autoban-card .hint{color:var(--muted);font-size:12px;line-height:1.45;margin-bottom:8px}.autoban-switches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.autoban-switch{display:flex;gap:6px;align-items:flex-start;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:#fbfcfe;font-size:12px}.autoban-switch input{width:auto;margin-top:2px}.autoban-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.autoban-fields .form-group{margin-bottom:0}.autoban-fields .wide{grid-column:span 2}.autoban-jails-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}.autoban-jail-list{display:grid;gap:8px}.autoban-jail-row{display:grid;grid-template-columns:26px minmax(140px,1fr) minmax(120px,1fr) 90px 90px 90px;gap:8px;align-items:center;padding:9px;background:#f8fafc;border:1px solid var(--border);border-radius:6px}.autoban-jail-row input{padding:6px 8px}.autoban-resource-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}.autoban-resource-columns .autoban-card{min-width:0}.autoban-resource-columns .autoban-jails-toolbar{align-items:flex-start}.autoban-resource-columns .autoban-jails-toolbar>div{min-width:0}.autoban-resource-columns .autoban-jails-toolbar h3{white-space:nowrap}.autoban-resource-columns .autoban-jails-toolbar .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.autoban-resource-columns .autoban-resource-item{padding:7px 8px}.autoban-resource-columns .autoban-resource-actions{gap:3px}.autoban-resource-columns .autoban-resource-actions .btn{padding:3px 7px;font-size:11px}@media(max-width:900px){.autoban-resource-columns{grid-template-columns:1fr}.autoban-resource-columns .autoban-jails-toolbar .hint{white-space:normal;overflow:visible}}.autoban-resource-list{display:grid;gap:5px}.autoban-resource-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:#fff}.autoban-resource-meta{min-width:0}.autoban-resource-meta strong{display:block;font-size:13px;overflow-wrap:anywhere}.autoban-resource-meta small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.autoban-resource-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}.autoban-resource-actions .btn{white-space:nowrap}.autoban-editor{border-left:3px solid var(--primary);padding-left:14px}.autoban-editor h4{margin-bottom:10px}.autoban-editor textarea{min-height:90px;font-family:monospace;font-size:12px}.autoban-inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.autoban-dependency{font-size:12px;padding:9px;background:#f8fafc;border:1px solid var(--border);border-radius:6px;margin:10px 0}.autoban-dependency code{font-size:11px}@media(max-width:900px){.autoban-resource-layout{grid-template-columns:1fr}}.autoban-advanced{border-top:1px solid var(--border);padding-top:12px}.autoban-advanced>summary{cursor:pointer;font-size:13px;font-weight:600}.autoban-advanced>summary::after{content:'通常无需展开';float:right;color:var(--muted);font-size:11px;font-weight:400}.autoban-subsection{border-top:1px solid var(--border);padding-top:10px;margin-top:12px}.autoban-subsection summary{cursor:pointer;font-size:12px;font-weight:600}.autoban-subsection .hint{margin-top:8px}.autoban-status{min-height:100px;max-height:220px;overflow:auto;resize:vertical;max-width:100%;width:100%;box-sizing:border-box}.autoban-manual{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:8px;align-items:end}.autoban-manual .form-group{margin-bottom:0}.autoban-manual .btn{height:34px;min-width:72px;white-space:nowrap}.autoban-secondary{background:var(--border)}.autoban-danger-note{color:var(--danger);font-size:12px}.autoban-muted{color:var(--muted);font-size:12px}@media(max-width:900px){.autoban-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.autoban-policy-grid{grid-template-columns:1fr}.autoban-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.autoban-switches{grid-template-columns:1fr 1fr}.autoban-jail-row{grid-template-columns:26px minmax(120px,1fr) minmax(110px,1fr) 80px 80px 80px;overflow-x:auto}}@media(max-width:600px){.autoban-hero{display:block}.autoban-hero-actions{margin-top:12px}.autoban-summary-grid,.autoban-fields,.autoban-switches{grid-template-columns:1fr}.autoban-fields .wide{grid-column:auto}.autoban-jail-row{grid-template-columns:26px 150px 130px 80px 80px 80px;min-width:610px}.autoban-manual{grid-template-columns:1fr}.autoban-hero-actions .btn{flex:1}}
+@media(max-width:900px){.main{padding:16px}.dashboard-top{grid-template-columns:1fr}.dashboard-map{height:460px;min-height:460px}.dashboard-grid{grid-template-columns:1fr}.geo-controls{grid-template-columns:1fr 1fr}.geo-controls .form-group:last-child{grid-column:1/-1}}
+@media(max-width:600px){body{display:block}.sidebar{width:100%;display:flex;overflow-x:auto;padding:0;border-right:0;border-bottom:1px solid var(--border)}.sidebar h2{display:none}.sidebar a{border-left:0;border-bottom:3px solid transparent;padding:11px 12px}.sidebar a:hover,.sidebar a.active{border-left-color:transparent;border-bottom-color:var(--primary)}.main{max-height:none}.flex{align-items:flex-start;gap:12px;flex-wrap:wrap}.geo-controls{grid-template-columns:1fr}.geo-controls .form-group:last-child{grid-column:auto}.dashboard-map{height:360px;min-height:360px}}
+/* minimal-ui-decider: restrained WAF operations workspace */
+:root{--bg:#f0f2f7;--surface:#fff;--surface-muted:#f7f9fb;--border:#dbe5e8;--text:#0b1220;--muted:#58636d;--primary:#199c98;--primary-hover:#187e87;--danger:#c43d4b;--success:#17885f;--warning:#9a6a19;--shadow:0 2px 10px rgba(11,18,32,.06);--radius:10px}
+body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);letter-spacing:.005em}
+.sidebar{width:220px;background:#0b1220;color:#dce8ec;border:0;padding:18px 10px;box-shadow:4px 0 18px rgba(11,18,32,.08)}
+.sidebar h2{padding:4px 12px 22px;margin:0 0 12px;border:0;color:#fff;font-size:16px}.sidebar a{margin:3px 0;padding:11px 20px;border:0;border-radius:8px;color:#aebdc4;font-size:13px;transition:background .15s,color .15s}.sidebar a:hover,.sidebar a.active{color:#fff;background:rgba(25,156,152,.2);border:0}.sidebar a.active::before{content:"";display:inline-block;width:3px;height:16px;margin-right:8px;vertical-align:-3px;border-radius:3px;background:#54c6bd}
+.main{padding:30px 34px;max-width:1600px;background:var(--bg)}h1{font-size:24px;line-height:1.25;font-weight:700;color:var(--text);margin:0 0 22px;letter-spacing:-.02em}h1::after{content:"";display:block;width:30px;height:3px;margin-top:9px;border-radius:3px;background:var(--primary)}
+.card,.autoban-stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}.card{padding:20px}.autoban-stat{border-left:3px solid var(--primary)}.card .label,.autoban-stat .label{color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.05em}.card .value{color:var(--text);font-size:26px}.card .sub,.hint,.autoban-muted{color:var(--muted)}
+.dashboard-top{grid-template-columns:minmax(0,1.6fr) minmax(330px,.8fr);gap:18px}.dashboard-map{border-color:var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}.dashboard-side{gap:14px}.dashboard-stats{gap:12px}.dashboard-stats .card{padding:16px}.dashboard-recent{margin-top:18px}.dashboard-grid,.autoban-policy-grid{gap:18px}.section-title{font-size:15px;font-weight:700;color:var(--text)}
+table{border-collapse:separate;border-spacing:0}th,td{border-bottom:1px solid #e8eef0;padding:12px 14px}th{background:var(--surface-muted);color:var(--muted);font-size:11px;letter-spacing:.04em}tr:last-child td{border-bottom:0}tr:hover td{background:#f8fcfc}
+input,select,textarea{border:1px solid #cbd9dc;border-radius:7px;background:#fff;color:var(--text);min-height:36px;transition:border .15s,box-shadow .15s}input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(25,156,152,.12)}textarea{resize:vertical;max-width:100%}.form-group label{color:var(--text);font-size:12px;font-weight:650}.btn{border-radius:7px;min-height:36px;padding:8px 14px;font-size:12px}.btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{background:var(--primary-hover);opacity:1}.btn-danger{background:var(--danger);color:#fff}.btn-sm{min-height:32px;padding:6px 11px}.autoban-secondary{background:#e7edef;color:var(--text)}
+.badge{border-radius:999px;padding:4px 9px;font-size:11px}.badge-success{background:#e0f3eb;color:#14734f}.badge-danger{background:#fae5e8;color:#a3293a}.badge-warn{background:#f8eed9;color:#805816}.toggle{box-shadow:inset 0 0 0 1px rgba(11,18,32,.08)}.modal-overlay{background:rgba(11,18,32,.55);backdrop-filter:blur(2px)}.modal{border:0;border-radius:12px;box-shadow:0 18px 60px rgba(11,18,32,.22);padding:24px}pre{background:#f5f8f9;border:1px solid var(--border);color:#24333b}.toast{border-radius:8px;box-shadow:0 8px 24px rgba(11,18,32,.18)}.autoban-hero{align-items:center}.autoban-hero p{max-width:720px}.autoban-summary-grid{gap:12px}.autoban-card{margin-bottom:12px}.autoban-card h3{font-size:15px}.autoban-resource-item{border-color:var(--border);border-radius:8px}.autoban-resource-item:hover{border-color:#9dceca;background:#fbfefe}.autoban-editor{border-left-color:var(--primary)}
+@media(max-width:900px){.sidebar{width:190px}.main{padding:22px}.dashboard-top{grid-template-columns:1fr}.dashboard-map{height:420px;min-height:420px}}@media(max-width:600px){body{background:var(--bg)}.sidebar{height:auto;background:#0b1220;padding:7px 8px;box-shadow:none}.sidebar a{padding:10px 11px}.sidebar a.active::before{display:none}.sidebar a.active{border-bottom:2px solid #54c6bd;background:rgba(25,156,152,.16)}.main{padding:20px 14px}h1{font-size:21px}.card{padding:15px}.dashboard-map{height:330px;min-height:330px}.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-stats .card .value{font-size:20px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+
+/* Layout corrections: viewport scrolling + light responsive navigation */
+html{min-height:100%;background:var(--bg)}
+body{min-height:100vh;overflow-x:hidden;align-items:stretch}
+.sidebar{position:sticky;top:0;height:100vh;align-self:flex-start;width:220px;flex:0 0 220px;max-width:220px;background:var(--bg);color:var(--text);border-right:1px solid var(--border);box-shadow:none;font-size:14px}
+.sidebar h2{color:var(--text);border-bottom:1px solid var(--border)}
+.sidebar a{color:var(--muted);font-size:14px;padding:11px 20px}
+.sidebar a:hover,.sidebar a.active{color:var(--text);background:rgba(25,156,152,.12)}
+.sidebar a.active::before{background:var(--primary)}
+.main{flex:1 1 auto;width:auto;max-width:none;max-height:none;overflow:visible;min-width:0}
+@media(max-width:900px) and (min-width:601px){.sidebar{width:200px;flex-basis:200px;max-width:200px}.main{width:auto}}
+@media(max-width:600px){
+  html,body{width:100%;max-width:100%;overflow-x:hidden}
+  body{display:block}
+  .sidebar{position:relative;top:auto;width:100%;max-width:100%;flex:none;height:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;padding:8px;gap:6px;background:var(--bg);border-right:0;border-bottom:1px solid var(--border);font-size:14px}
+  .sidebar h2{display:none}
+  .sidebar a{display:flex;align-items:center;justify-content:center;min-width:0;margin:0;padding:10px 5px;border:1px solid transparent;border-radius:7px;text-align:center;font-size:14px;line-height:1.25;white-space:normal}
+  .sidebar a:hover,.sidebar a.active{border-color:#9dceca;border-bottom-color:#9dceca;background:rgba(25,156,152,.12);color:var(--text)}
+  .node-switch{grid-column:1/-1;margin:4px 0 0;padding-top:6px}
+  .node-list{gap:4px}
+  .node-item{padding:8px 10px}
+  .main{display:block;width:100%;max-width:100%;flex:none;max-height:none;overflow:visible;padding:16px 12px}
+  .dashboard-top,.dashboard-grid,.cards,.autoban-policy-grid,.autoban-fields,.autoban-resource-columns,.nodes-setup-grid,.autoban-tools-grid{grid-template-columns:1fr;min-width:0}
+  .table-scroll{max-width:100%;overflow-x:auto}
+}
+
+@media(max-width:600px){
+  .autoban-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}
+  .autoban-stat{min-width:0}
+}
+
+@media(max-width:600px){
+  .dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}
+  .dashboard-stats .card{min-width:0}
+}
+
+.autoban-switch{align-items:center}
+.autoban-switch input,
+input#abEnabled{
+  min-height:0;
+  height:auto;
+  width:auto;
+  margin:0;
+  padding:0;
+  border:0;
+  box-shadow:none;
+  background:transparent;
+  align-self:center;
+}
+
+.autoban-simple{display:grid;gap:10px}
+.autoban-simple-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;align-items:start}
+.autoban-simple-protect,.autoban-simple-preset{min-width:0}
+.autoban-simple-protect .autoban-simple-status{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.autoban-simple-preset .autoban-presets{display:flex;gap:6px;flex-wrap:nowrap;margin:4px 0}
+.autoban-simple-preset .hint{margin:0}
+.autoban-presets{display:flex;gap:8px;flex-wrap:wrap}
+.autoban-presets .btn{min-width:64px}
+.ab-detected-logpaths{overflow-wrap:anywhere;word-break:break-all;white-space:normal;max-width:100%;min-width:0}
+.node-switch{margin:12px 10px 0;padding-top:10px;border-top:1px solid var(--border)}
+.node-switch .node-switch-label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.node-list{display:flex;flex-direction:column;gap:4px}
+.node-item{display:block;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#fff;cursor:pointer;color:var(--text)}
+.node-item .name{display:block;font-size:13px;font-weight:650;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+.node-item .meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:3px;line-height:1.3}
+.node-item .node-dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;background:#98a2ad}
+.node-item .node-dot.online{background:var(--success)}
+.node-item .node-dot.auth{background:var(--danger)}
+.node-item .node-dot.offline,.node-item .node-dot.unknown{background:#98a2ad}
+.node-item.active{border-color:var(--primary);background:rgba(25,156,152,.12)}
+.node-item.offline .name{color:var(--muted)}
+.scope-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-6px 0 18px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:#fff}
+.scope-bar .scope-label{font-size:12px;color:var(--muted);white-space:nowrap}
+.scope-bar .scope-name{font-size:14px;font-weight:700}
+.scope-bar .scope-note{font-size:12px;color:var(--muted)}
+.scope-bar.local{border-left:3px solid var(--primary)}
+.scope-bar.remote{border-left:3px solid #9b8468}
+.scope-bar.console{border-left:3px solid var(--primary);background:#f7fbfb}
+.node-kind{display:inline-block;margin-left:6px}
+.node-status-note{color:var(--muted);font-size:12px;margin-top:4px}
+.sidebar-nav{display:contents}
+.nodes-setup-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:12px;margin-top:12px;align-items:start}
+.nodes-setup-grid>.card{margin:0;min-width:0;padding:14px}
+.nodes-setup-grid .section-title{margin-bottom:6px}
+.nodes-setup-grid .hint{margin:0 0 8px}
+.nodes-setup-grid .form-group{margin-bottom:8px}
+.nodes-setup-grid .form-group label{margin-bottom:4px;font-size:12px}
+.nodes-setup-grid input{min-height:32px;padding:6px 10px}
+.autoban-tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px;align-items:stretch}
+.autoban-tools-grid>.card{margin:0;min-width:0;height:100%;display:flex;flex-direction:column}
+.autoban-tools-grid>.card .autoban-status{flex:1;min-height:160px}
+.autoban-tools-grid>.card .form-group{display:flex;flex-direction:column;flex:1;min-height:0}
+.autoban-tools-grid>.card .autoban-fields{flex:0 0 auto}
+.autoban-tools-grid>.card #abCfRanges{flex:1;min-height:90px}
+.autoban-tools-span{grid-column:1/-1}
+@media(max-width:600px){.scope-bar{margin:0 0 14px}}
+.autoban-policy-grid,.autoban-card,.autoban-card .form-group{min-width:0;max-width:100%}
+#abAdvanced{margin-top:12px}
+#abAdvanced>summary{cursor:pointer;font-size:14px;font-weight:700;color:var(--text);padding:10px 0}
+@media(max-width:600px){.autoban-simple-controls{grid-template-columns:1fr}.autoban-presets .btn{flex:1}}
+@media(max-width:600px){.nodes-setup-grid,.autoban-tools-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<nav class="sidebar">
+  <h2>WAF 总控</h2>
+  <a class="nav-link active" data-page="nodes" onclick="nav('nodes')">节点</a>
+  <a class="nav-link" data-page="dashboard" onclick="nav('dashboard')">仪表盘</a>
+  <a class="nav-link" data-page="logs" onclick="nav('logs')">攻击日志</a>
+  <a class="nav-link" data-page="bans" onclick="nav('bans')">封禁管理</a>
+  <a class="nav-link" data-page="autoban" onclick="nav('autoban')">自动封禁</a>
+  <a class="nav-link" data-page="pages" onclick="nav('pages')">拦截页面</a>
+  <div class="node-switch">
+    <div class="node-switch-label">正在管理</div>
+    <div id="nodeList" class="node-list"></div>
+  </div>
+</nav>
+<main class="main" id="main"></main>
+<div id="toast"></div>
+<script src="./leaflet.js"></script>
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+const API_BASE='/api/waf/admin';
+const api=async(action,opt={})=>{
+  const method=(opt.method||'GET').toUpperCase();
+  const init={credentials:'same-origin',cache:'no-store'};
+  const jsonInit=(body)=>{init.method='POST';init.headers={'Content-Type':'application/json'};init.body=JSON.stringify(body)};
+  let url;
+  if(action==='nodes'){url=API_BASE+'/nodes'+(opt.params?'?'+new URLSearchParams(opt.params):'');if(method==='POST')jsonInit(opt.body||{})}
+  else if(action==='nodes/delete'){url=API_BASE+'/nodes/delete';jsonInit(opt.body||{})}
+  else if(method==='GET'){url=API_BASE+'/agent?'+new URLSearchParams(Object.assign({},opt.params||{},{node:_nodesCache.current_id,action}))}
+  else{url=API_BASE+'/agent';jsonInit({node:_nodesCache.current_id,action,body:opt.body||{}})}
+  try{
+    const r=await fetch(url,init);
+    const j=await r.json().catch(()=>({error:true,message:'HTTP '+r.status}));
+    if(j&&j.code==='admin_required'){toast('需要 Komari 管理员权限','error')}
+    return j;
+  }catch(e){return {error:true,message:String(e&&e.message||e)}}
+};
+function toast(msg,type='success'){const t=document.createElement('div');t.className='toast toast-'+type;t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000)}
+let _nodesCache={current_id:'',nodes:[]},_currentPage='nodes',_navSeq=0;
+const PAGE_TITLES={nodes:'节点',dashboard:'仪表盘',logs:'攻击日志',bans:'封禁管理',autoban:'自动封禁',pages:'拦截页面'};
+function showPageLoading(title){setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><div class="loading">加载中…</div></div>`)}
+function navRequestAlive(seq){return seq===_navSeq}
+function currentNode(){return (_nodesCache.nodes||[]).find(n=>n.id===_nodesCache.current_id)||{id:'',name:'未选择',kind:'remote',online:false,status:'unknown',url:''}}
+function currentNodeUnreachable(){const n=currentNode();return n.online===false&&n.status!=='unknown'}
+function showNodeUnreachable(title){const n=currentNode();const reason=n.status==='auth'?'Token 无效，无法读取这台机器。':(n.message&&n.message!=='尚未检测'?n.message:'Agent 当前离线，无法读取这台机器。');setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><p>${escapeHtml(n.name||n.id)}：${escapeHtml(reason)}</p><p class="hint">这台机器现在读不到数据。可到节点页检查地址和 Token，或点重试再检测一次。</p><div class="row"><button class="btn btn-primary" onclick="nav('nodes')">节点管理</button><button class="btn btn-sm" onclick="retryCurrentNode()">重试</button></div></div>`)}
+function showNoNode(title){setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><p>还没有添加任何 waf-panel Agent。</p><div class="row"><button class="btn btn-primary" onclick="nav('nodes')">去添加</button></div></div>`)}
+function retryCurrentNode(){loadNodes({probe:true}).then(()=>nav(_currentPage))}
+function nodeKindLabel(n){return 'Agent'}
+function nodeStatusText(n, compact){
+  const status=n.status||(n.online?'online':'offline');
+  const full={online:'连接正常',auth:'Token 无效',offline:'无法连接',unknown:'未检测'};
+  const short={online:'连接正常',auth:'Token 无效',offline:'离线',unknown:'未检测'};
+  return (compact?short:full)[status]||status;
+}
+function nodeStatusBadge(n, compact){
+  const status=n.status||(n.online?'online':'offline');
+  const cls=status==='online'?'badge-success':(status==='auth'?'badge-warn':'badge-danger');
+  return `<span class="badge ${cls}">${nodeStatusText(n, compact)}</span>`;
+}
+function nodeStatusDot(n){
+  const status=n.status||(n.online?'online':'offline');
+  const title=nodeStatusText(n,true);
+  return `<span class="node-dot ${status}" title="${title}" aria-label="${title}"></span>`;
+}
+function scopeBar(kind){
+  const n=currentNode();
+  if(kind==='nodes'){
+    return `<div class="scope-bar console" id="scopeBar"><span class="scope-label">本页作用范围</span><span class="scope-name">节点列表</span><span class="scope-note">这里维护有哪些机器。侧栏「正在管理」决定仪表盘、日志、封禁改的是哪一台。</span></div>`;
+  }
+  return `<div class="scope-bar remote" id="scopeBar"><span class="scope-label">正在管理</span><span class="scope-name">${escapeHtml(n.name||n.id||'未选择')}</span>${n.id?nodeStatusBadge(n):''}<span class="scope-note">${escapeHtml(n.url||'')}</span></div>`;
+}
+function setMain(h){$('#main').innerHTML=scopeBar(_currentPage)+h}
+function pageFromHash(){const raw=(location.hash||'').replace(/^#/,'');const page=raw==='password'?'nodes':raw;return ['nodes','dashboard','logs','bans','autoban','pages'].includes(page)?page:'nodes'}
+function nav(page,skipHash){if(page==='password')page='nodes';if(!['nodes','dashboard','logs','bans','autoban','pages'].includes(page))page='nodes';$$('.nav-link').forEach(a=>a.classList.remove('active'));const l=$(`.nav-link[data-page="${page}"]`);if(l)l.classList.add('active');_currentPage=page;_navSeq++;if(!skipHash&&location.hash.replace(/^#/,'')!==page)location.hash=page;if(page!=='nodes'&&!_nodesCache.current_id){showNoNode(PAGE_TITLES[page]||page);return}if(page!=='nodes'&&currentNodeUnreachable()){showNodeUnreachable(PAGE_TITLES[page]||page);return}if(page!=='nodes')showPageLoading(PAGE_TITLES[page]||page);window['page_'+page]()}
+window.addEventListener('hashchange',()=>{const page=pageFromHash();if(page!==_currentPage)nav(page,true)})
+function escapeHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function ipRuleValue(rule){if(typeof rule==='string')return rule;if(!rule||typeof rule!=='object')return '';if(rule.type==='ipv4')return rule.ipv4||'';if(rule.type==='ipv6')return rule.ipv6||'';if(rule.type==='ipGroup')return rule.ipGroup||'';if(rule.type==='ipArr')return `${rule.ipStart||''}-${rule.ipEnd||''}`;return rule.ipv4||rule.ipv6||rule.ipGroup||''}
+function ipRuleState(rule){if(!rule||typeof rule==='string')return 'on';return rule.state==='off'?'off':'on'}
+
+async function page_dashboard(){
+  const seq=_navSeq;
+  if(currentNodeUnreachable()){showNodeUnreachable('仪表盘');return;}
+  const [d,mapData,geo]=await Promise.all([api('dashboard'),api('map'),api('geo_config')]);if(!navRequestAlive(seq))return;if(!d||d.error||!mapData||mapData.error||!geo||geo.error){showNodeUnreachable('仪表盘');return;}
+  _geoState=geo.state;
+  const s=d.waf_state==='on'?'运行中':'已关闭',sc=d.waf_state==='on'?'badge-success':'badge-danger';
+  const t=d.waf_stat&&d.waf_stat[0]||{};
+  setMain(`<h1>仪表盘</h1>
+<div class="dashboard-top"><div id="dashboardMap" class="dashboard-map"></div><div class="dashboard-side"><div class="dashboard-stats">
+  <div class="card"><div class="label">WAF 状态</div><div class="value"><span class="badge ${sc}">${s}</span></div><div class="sub">模式: ${d.waf_mode||'?'}</div></div>
+  <div class="card"><div class="label">今日请求</div><div class="value">${t.req_count||0}</div><div class="sub">4xx: ${t.count4xx||0} | 5xx: ${t.count5xx||0}</div></div>
+  <div class="card"><div class="label">今日攻击</div><div class="value" style="color:var(--danger)">${t.attack_count||0}</div><div class="sub">${t.req_count?(t.attack_count/t.req_count*100).toFixed(1)+'%':'0%'}</div></div>
+  <div class="card"><div class="label">Top IP</div><div class="value" style="font-size:18px">${d.top_ips&&d.top_ips[0]?d.top_ips[0].ip:'—'}</div><div class="sub">${d.top_ips&&d.top_ips[0]?d.top_ips[0].count+' 次':''}</div></div>
+</div><div class="card"><h3 class="section-title">地区策略</h3><div class="geo-controls"><div class="form-group"><label>状态</label><button class="btn ${geo.state==='on'?'btn-danger':'btn-primary'}" id="geoBtn" onclick="toggleGeo()">${geo.state==='on'?'已启用':'已关闭'}</button></div><div class="form-group"><label>动作</label><select id="geoAction"><option value="deny" ${geo.action==='deny'?'selected':''}>拒绝列表地区</option><option value="allow" ${geo.action==='allow'?'selected':''}>仅允许列表地区</option></select></div><div class="form-group"><label>国家/地区代码</label><input id="geoRules" value="${(geo.rules||[]).join(',')}" placeholder="CN,US,RU"></div></div><button class="btn btn-primary" style="margin-top:10px" onclick="saveGeo()">保存并重载</button></div><div class="card"><h3 class="section-title">ASN 封禁</h3><div class="row"><input id="asnInput" placeholder="例如 AS4134" style="flex:1;min-width:120px"><button class="btn btn-primary btn-sm" onclick="lookupASN()">查询</button></div><div id="asnResult" style="margin-top:8px"></div></div></div></div>
+<div class="card dashboard-recent"><div class="flex"><h3 class="section-title" style="margin-bottom:0">最近攻击</h3></div>
+<table><thead><tr><th>时间</th><th>IP</th><th>规则</th><th>URI</th><th>状态</th></tr></thead>
+<tbody>${(d.recent||[]).map(r=>`<tr><td>${r.localtime||''}</td><td><code>${r.ip||''}</code></td><td><span class="badge badge-warn">${r.rule||''}</span></td><td>${r.uri||''}</td><td>${r.is_block?'<span class="badge badge-danger">拦截</span>':'<span class="badge badge-success">记录</span>'}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">暂无攻击</td></tr>'}</tbody></table></div>
+</div>`);
+  renderDashboardMap(mapData.points||[]);
+}
+
+let _dashboardMap=null,_dashboardMapObserver=null;
+function renderDashboardMap(points){
+  if(_dashboardMapObserver){_dashboardMapObserver.disconnect();_dashboardMapObserver=null}
+  if(_dashboardMap){_dashboardMap.remove();_dashboardMap=null}
+  if(!points.length){$('#dashboardMap').innerHTML='<div class="empty">暂无拦截位置数据</div>';return}
+  const map=L.map('dashboardMap',{scrollWheelZoom:false,dragging:false,doubleClickZoom:false,boxZoom:false,keyboard:false,touchZoom:false}).setView([30,20],2);
+  _dashboardMap=map;
+  _dashboardMapObserver=new ResizeObserver(()=>map.invalidateSize({pan:false,animate:false}));
+  _dashboardMapObserver.observe($('#dashboardMap'));
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{attribution:'© CartoDB',maxZoom:18}).addTo(map);
+  points.forEach(p=>{L.circleMarker([p.lat,p.lon],{radius:Math.min(20,6+Math.log(p.count+1)*3),fillColor:'#dc2626',color:'#991b1b',weight:1,fillOpacity:.7}).addTo(map).bindPopup(`<b>${p.ip}</b><br>${p.country}, ${p.city||''}<br>攻击: ${p.count}次<br>最近: ${p.last_time}`)});
+}
+
+let _logPage=1,_logTotal=0;
+async function page_logs(){await loadLogs(1)}
+async function loadLogs(p,search=''){
+  const seq=_navSeq;
+  if(currentNodeUnreachable()){showNodeUnreachable('攻击日志');return;}
+  _logPage=p;const d=await api('logs',{params:{page:p,limit:20,search}});if(!navRequestAlive(seq))return;if(!d||d.error){showNodeUnreachable('攻击日志');return;}
+  _logTotal=d.total;_logPage=p;
+  setMain(`<h1>攻击日志</h1><div class="card">
+<div class="flex"><div class="row"><input placeholder="搜索 IP/规则/URI..." id="logSearch" style="width:260px" onkeyup="event.key==='Enter'&&loadLogs(1,this.value)"><button class="btn btn-primary" onclick="loadLogs(1,\$('#logSearch').value)">搜索</button></div><span style="color:var(--muted);font-size:13px">共 ${d.total} 条</span></div>
+<div class="table-scroll attack-log-table"><table><thead><tr><th>时间</th><th>IP</th><th>规则</th><th>URI</th><th>匹配值</th><th>临时封禁</th><th>永久黑名单</th><th>操作</th></tr></thead>
+<tbody>${d.data.map(r=>`<tr><td>${r.localtime||''}</td><td><code>${r.ip||''}</code></td><td><span class="cell-clip"><span class="badge badge-warn">${r.rule||''}</span></span></td><td><span class="cell-clip" title="${escapeHtml(r.uri||'')}">${escapeHtml(r.uri||'')}</span></td><td><code class="cell-clip" title="${escapeHtml(r.match_val||'')}">${escapeHtml(r.match_val||'')}</code></td><td><span class="toggle ${r.is_temporary_banned?'on':'off'}" title="${r.is_temporary_banned?'解除临时封禁':`临时封禁 ${d.bantime}s`}" onclick="toggleLogBan(${r.id},'${r.ip||''}','temporary',${!r.is_temporary_banned})"></span></td><td><span class="toggle ${r.is_permanent_banned?'on':'off'}" title="${r.is_permanent_banned?'移出永久黑名单':'加入永久黑名单'}" onclick="toggleLogBan(${r.id},'${r.ip||''}','permanent',${!r.is_permanent_banned})"></span></td><td><button class="btn btn-primary btn-sm" onclick="showDetail(${r.id})">详情</button></td></tr>`).join('')||'<tr><td colspan="8" class="empty">暂无</td></tr>'}</tbody></table></div>
+<div class="pagination" id="logPages">${renderPagination(d.total,20,p)}</div></div>`);
+}
+function logSearchValue(){return $('#logSearch')?.value||''}
+function renderPagination(total,limit,page){
+  const pages=Math.ceil(total/limit);if(!pages)return '';let h='';
+  h+=`<button ${page<=1?'disabled':''} onclick="loadLogs(${page-1},logSearchValue())">‹</button>`;
+  const visible=new Set([1,pages]);
+  for(let i=Math.max(2,page-2);i<=Math.min(pages-1,page+2);i++)visible.add(i);
+  let previous=0;
+  [...visible].sort((a,b)=>a-b).forEach(i=>{
+    if(i-previous>1)h+='<span class="ellipsis">…</span>';
+    h+=`<button class="${i===page?'active':''}" onclick="loadLogs(${i},logSearchValue())">${i}</button>`;
+    previous=i;
+  });
+  h+=`<button ${page>=pages?'disabled':''} onclick="loadLogs(${page+1},logSearchValue())">›</button>`;
+  return h;
+}
+async function toggleLogBan(logId,ip,banType,banned){
+  if(!ip)return toast('日志没有有效 IP','error');
+  const r=await api('log_ban',{method:'POST',body:{log_id:logId,ip,ban_type:banType,banned}});
+  if(r&&r.ok){toast(r.message);loadLogs(_logPage,$('#logSearch')?.value||'')}else toast(r?.detail||'操作失败','error');
+}
+async function showDetail(id){
+  const d=await api('log_detail',{params:{id}});if(!d)return;
+  document.body.innerHTML+=`<div class="modal-overlay" onclick="if(event.target===this)this.remove()"><div class="modal">
+<button class="modal-close" onclick="this.closest('.modal-overlay').remove()">✕</button><h3>攻击详情 #${d.id}</h3>
+<table><tr><td style="color:var(--muted);width:80px">时间</td><td>${d.localtime}</td></tr>
+<tr><td style="color:var(--muted)">IP</td><td><code>${d.ip||'?'}</code></td></tr>
+<tr><td style="color:var(--muted)">规则</td><td><span class="badge badge-warn">${d.rule||'?'}</span></td></tr>
+<tr><td style="color:var(--muted)">URI</td><td>${d.uri||'?'}</td></tr>
+<tr><td style="color:var(--muted)">方法</td><td>${d.method||'?'}</td></tr>
+<tr><td style="color:var(--muted)">状态码</td><td>${d.status_code||'?'}</td></tr>
+<tr><td style="color:var(--muted)">UA</td><td style="font-size:12px">${d.user_agent||'—'}</td></tr>
+<tr><td style="color:var(--muted)">拦截</td><td>${d.is_block?'<span class="badge badge-danger">是</span>':'<span class="badge badge-success">否</span>'}</td></tr></table>
+<h4 style="margin-top:16px;color:var(--muted);font-size:13px">原始请求</h4><pre>${d.nginx_log||'—'}</pre></div></div>`;
+}
+
+
+async function page_bans(){
+  const seq=_navSeq;
+  if(currentNodeUnreachable()){showNodeUnreachable('封禁管理');return;}
+  const [blocks,list]=await Promise.all([api('blocks',{params:{page:1,limit:30}}),api('blacklist')]);if(!navRequestAlive(seq))return;if(!blocks||blocks.error||!list||list.error||!Array.isArray(list.ipBlack)||!Array.isArray(list.ipWhite)){showNodeUnreachable('封禁管理');return;}
+  setMain(`<h1>封禁管理</h1>
+<div class="card" style="margin-bottom:16px"><h3 class="section-title">封锁记录</h3>
+<table><thead><tr><th>封锁时间</th><th>IP</th><th>时长</th><th>状态</th><th>操作</th></tr></thead>
+<tbody>${(blocks.data||[]).map(r=>`<tr><td>${r.create_date||''}</td><td><code>${r.ip||''}</code></td><td>${r.blocking_time?r.blocking_time+'s':'永久'}</td><td>${r.is_block?'<span class="badge badge-danger">封锁中</span>':'<span class="badge badge-success">已解除</span>'}</td><td><button class="btn btn-danger btn-sm" onclick="unblock(${r.id})">解封</button></td></tr>`).join('')||'<tr><td colspan="5" class="empty">暂无</td></tr>'}</tbody></table></div>
+<div class="card"><h3 class="section-title">IP 黑/白名单</h3>
+<div class="flex"><div class="row" style="margin-bottom:12px"><button class="btn btn-sm ${_blType==='black'?'btn-primary':''}" style="background:${_blType==='black'?'var(--primary)':'var(--border)'}" onclick="_blType='black';page_bans()">黑名单 (${list.ipBlack.length})</button><button class="btn btn-sm ${_blType==='white'?'btn-primary':''}" style="background:${_blType==='white'?'var(--primary)':'var(--border)'}" onclick="_blType='white';page_bans()">白名单 (${list.ipWhite.length})</button></div></div>
+<div class="row"><input id="newIP" placeholder="IP 地址" style="width:200px"><button class="btn btn-primary btn-sm" onclick="addIP()">添加</button></div>
+<table style="margin-top:12px"><thead><tr><th>IP</th><th>状态</th><th>操作</th></tr></thead>
+<tbody>${(_blType==='black'?list.ipBlack:list.ipWhite).map(rule=>{const ip=ipRuleValue(rule),state=ipRuleState(rule);return `<tr><td><code>${ip}</code></td><td><span class="toggle ${state==='on'?'on':'off'}" onclick="toggleIPState('${ip}','${state}')"></span></td><td><button class="btn btn-danger btn-sm" onclick="removeIP('${ip}')">移除</button></td></tr>`}).join('')||'<tr><td colspan="3" class="empty">暂无</td></tr>'}</tbody></table></div>`);
+}
+async function page_blocks(){return page_bans()}
+async function page_blacklist(){return page_bans()}
+async function unblock(id){const r=await api('unblock',{method:'POST',body:{id}});if(r&&r.ok){toast('已解封');page_bans()}}
+
+let _geoState='off';
+async function lookupASN(){
+  const asn=$('#asnInput').value.trim();if(!asn)return;
+  $('#asnResult').innerHTML='<div class="loading">查询中...</div>';
+  const d=await api('asn_lookup',{params:{asn}});
+  if(!d||d.error){$('#asnResult').innerHTML=`<p style="color:var(--danger)">${d?.message||'查询失败'}</p>`;return}
+  let html=`<p style="margin-bottom:8px"><b>${d.name}</b> — ${d.count} 个 IP 范围</p>`;
+  html+=`<button class="btn btn-danger btn-sm" onclick="blockASN('${d.asn}')">封禁此 ASN 全部 IP</button>`;
+  html+=`<div style="max-height:300px;overflow-y:auto;margin-top:8px"><table>`;
+  d.prefixes.slice(0,50).forEach(p=>{html+=`<tr><td><code>${p.prefix}</code></td><td>${p.description||''}</td><td><button class="btn btn-sm btn-danger" onclick="addSingleIP('${p.prefix}')">添加</button></td></tr>`});
+  if(d.prefixes.length>50)html+=`<tr><td colspan="3" style="color:var(--muted)">... 还有 ${d.prefixes.length-50} 个范围</td></tr>`;
+  html+=`</table></div>`;
+  window._asnPrefixes=d.prefixes;
+  $('#asnResult').innerHTML=html;
+}
+async function blockASN(asn){
+  if(!confirm(`确认将 ${asn} 的 ${window._asnPrefixes.length} 个 IP 范围加入黑名单？`))return;
+  const r=await api('asn_block',{method:'POST',body:{prefixes:window._asnPrefixes}});
+  if(r&&r.ok)toast(r.message);else toast('操作失败','error');
+}
+async function addSingleIP(prefix){
+  const r=await api('blacklist_add',{method:'POST',body:{ip:prefix,type:'black'}});
+  if(r&&r.ok)toast(`已添加 ${prefix}`);else toast('添加失败','error');
+}
+function toggleGeo(){_geoState=_geoState==='on'?'off':'on';const b=$('#geoBtn');b.textContent=_geoState==='on'?'已启用':'已关闭';b.className='btn '+(b.textContent==='已启用'?'btn-danger':'btn-primary')}
+async function saveGeo(){const d=await api('geo_config',{method:'POST',body:{state:_geoState,action:$('#geoAction').value,rules:$('#geoRules').value.split(',').map(s=>s.trim().toUpperCase()).filter(Boolean)}});if(d&&d.ok)toast('已保存并重载')}
+
+let _blType='black';
+async function addIP(){const ip=$('#newIP').value.trim();if(!ip)return;const r=await api('blacklist_add',{method:'POST',body:{ip,type:_blType}});if(r&&r.ok){toast(r.message);$('#newIP').value='';page_bans()}}
+async function removeIP(ip){const r=await api('blacklist_remove',{method:'POST',body:{ip,type:_blType}});if(r&&r.ok){toast(r.message);page_bans()}}
+async function toggleIPState(ip,state){const ns=state==='on'?'off':'on';const r=await api('blacklist_state',{method:'POST',body:{ip,type:_blType,state:ns}});if(r&&r.ok){toast('状态已更新');page_bans()}else toast('状态更新失败','error')}
+
+function abChecked(id){return $(id).checked}
+function abLines(id){return $(id).value.split('\n').map(x=>x.trim()).filter(Boolean)}
+let _abJails=[],_abFilters=[],_abCatalog=[];
+function autobanEditor(kind){return kind==='filter'?$('#abFilterResourceEditor'):$('#abResourceEditor')}
+function clearAutobanEditor(kind){if(kind){const editor=autobanEditor(kind);if(editor)editor.innerHTML='';return}['jail','filter'].forEach(k=>{const editor=autobanEditor(k);if(editor)editor.innerHTML=''})}
+function abFilterOptions(selected){return _abCatalog.map(f=>`<option value="${escapeHtml(f.name)}" ${f.name===selected?'selected':''}>${escapeHtml(f.name)} · ${f.owner==='panel'?'面板':'系统'}</option>`).join('')}
+function renderAutobanResources(){
+  const jl=$('#abJailResources'),fl=$('#abFilterResources');
+  if(jl)jl.innerHTML=_abJails.map((j,i)=>`<div class="autoban-resource-item"><div class="autoban-resource-meta"><strong>${escapeHtml(j.name||'未命名 Jail')} <span id="abJailRuntime-${i}" class="badge badge-warn">未运行</span></strong><small>${escapeHtml(j.filter||'未选择 Filter')} · ${j.maxretry||5} 次 / ${j.findtime||600}s</small></div><div class="autoban-resource-actions"><button class="btn btn-sm" onclick="editAutobanJail(${i})">编辑</button><button class="btn btn-sm" onclick="copyAutobanJail(${i})">复制</button><button class="btn btn-danger btn-sm" onclick="deleteAutobanJail(${i})">删除</button></div></div>`).join('')||'<div class="empty">暂无附加 Jail</div>';
+  if(fl)fl.innerHTML=_abCatalog.filter(f=>f.owner==='panel').map(f=>`<div class="autoban-resource-item"><div class="autoban-resource-meta"><strong>${escapeHtml(f.name)}</strong><small>${f.used_by.length?'被 '+f.used_by.join(', ')+' 使用':'未被引用'}</small></div><div class="autoban-resource-actions"><button class="btn btn-sm" onclick="editAutobanFilter('${escapeHtml(f.name)}')">编辑</button><button class="btn btn-sm" onclick="copyAutobanFilter('${escapeHtml(f.name)}')">复制</button><button class="btn btn-danger btn-sm" onclick="deleteAutobanFilter('${escapeHtml(f.name)}')">删除</button></div></div>`).join('')||'<div class="empty">暂无可编辑 Filter</div>';
+  const dependency=$('#abDependencySummary');if(dependency){const missing=_abJails.filter(j=>!_abCatalog.some(f=>f.name===j.filter));dependency.innerHTML=missing.length?`<span class="badge badge-danger">依赖异常</span> ${missing.map(j=>escapeHtml(j.name+' → '+j.filter)).join('，')}`:`<span class="badge badge-success">依赖正常</span> ${_abJails.length} 个 Jail 均已关联有效 Filter`}
+}
+function showSystemFilters(){document.body.insertAdjacentHTML('beforeend',`<div class="modal-overlay" onclick="if(event.target===this)this.remove()"><div class="modal"><button class="modal-close" onclick="this.closest('.modal-overlay').remove()">✕</button><h3>系统 Filter</h3><p class="autoban-muted" style="margin-bottom:12px">系统 Filter 仅供选择，不可在此修改。</p><input id="abSystemFilterSearch" placeholder="搜索 Filter…" oninput="renderSystemFilters(this.value)"><div id="abSystemFilterList" class="autoban-resource-list" style="margin-top:12px"></div></div></div>`);renderSystemFilters('')}
+function renderSystemFilters(query){const list=$('#abSystemFilterList');if(!list)return;const text=(query||'').trim().toLowerCase(),filters=_abCatalog.filter(f=>f.owner==='system'&&f.name.toLowerCase().includes(text));list.innerHTML=filters.map(f=>`<div class="autoban-resource-item"><div class="autoban-resource-meta"><strong>${escapeHtml(f.name)}</strong><small>${f.used_by.length?'被 '+f.used_by.join(', ')+' 使用':'未被引用'}</small></div><span class="badge badge-warn">只读</span></div>`).join('')||'<div class="empty">没有匹配的系统 Filter</div>'}
+function newAutobanJail(){editAutobanJail(-1)}
+function editAutobanJail(i){const j=i<0?{enabled:false,name:'',filter:_abCatalog[0]?.name||'',maxretry:5,findtime:600,bantime:3600,logpaths:[],backend:'auto',journalmatch:'',port:'',ignore_ips:[],banaction:'',chain:'',local_ban:null,waf_blacklist:null,cloudflare_ban:null}:_abJails[i];autobanEditor('jail').innerHTML=`<div class="autoban-editor"><h4>${i<0?'新建':'编辑'} Jail</h4><div class="form-group"><label>名称</label><input id="abEditJailName" value="${escapeHtml(j.name||'')}"></div><div class="form-group"><label>Filter</label><select id="abEditJailFilter">${abFilterOptions(j.filter)}</select></div><div class="autoban-fields"><div class="form-group"><label>日志来源</label><select id="abEditJailBackend"><option value="auto" ${j.backend!=='systemd'?'selected':''}>文件日志 / auto</option><option value="systemd" ${j.backend==='systemd'?'selected':''}>systemd 日志</option></select></div><div class="form-group"><label>重试</label><input id="abEditJailMax" type="number" value="${j.maxretry||5}"></div><div class="form-group"><label>窗口（秒）</label><input id="abEditJailFind" type="number" value="${j.findtime||600}"></div><div class="form-group"><label>封禁（秒）</label><input id="abEditJailBan" type="number" value="${j.bantime||3600}"></div><div class="form-group"><label>端口（留空继承）</label><input id="abEditJailPort" value="${escapeHtml(j.port||'')}"></div><div class="form-group"><label>防火墙动作（留空继承）</label><select id="abEditJailBanaction"><option value="">继承共享设置</option>${['iptables-allports','iptables-multiport','firewallcmd-ipset','ufw'].map(x=>`<option value="${x}" ${j.banaction===x?'selected':''}>${x}</option>`).join('')}</select></div><div class="form-group"><label>防火墙链（留空继承）</label><input id="abEditJailChain" value="${escapeHtml(j.chain||'')}"></div></div><div class="form-group"><label>日志路径（文件日志；留空继承）</label><textarea id="abEditJailLogs">${(j.logpaths||[]).join('\n')}</textarea></div><div class="form-group"><label>journalmatch（systemd 日志）</label><input id="abEditJailJournal" value="${escapeHtml(j.journalmatch||'')}"></div><div class="form-group"><label>忽略 IP（留空继承）</label><textarea id="abEditJailIgnore">${(j.ignore_ips||[]).join('\n')}</textarea></div><div class="autoban-switches"><label class="autoban-switch"><input id="abEditJailEnabled" type="checkbox" ${j.enabled?'checked':''}>启用</label><label class="autoban-switch"><input id="abEditJailLocal" type="checkbox" ${j.local_ban===true?'checked':''}>本机防火墙</label><label class="autoban-switch"><input id="abEditJailWaf" type="checkbox" ${j.waf_blacklist===true?'checked':''}>WAF 黑名单</label><label class="autoban-switch"><input id="abEditJailCf" type="checkbox" ${j.cloudflare_ban===true?'checked':''}>Cloudflare</label></div><div class="hint">旧 Jail 未设置的日志、端口、动作和链继续继承共享策略。</div><div class="autoban-inline-actions"><button class="btn btn-primary" onclick="commitAutobanJail(${i})">写入草稿</button><button class="btn" onclick="clearAutobanEditor('jail')">取消</button></div></div>`}
+function commitAutobanJail(i){const j={enabled:abChecked('#abEditJailEnabled'),name:$('#abEditJailName').value.trim(),filter:$('#abEditJailFilter').value,backend:$('#abEditJailBackend').value,journalmatch:$('#abEditJailJournal').value.trim(),maxretry:+$('#abEditJailMax').value,findtime:+$('#abEditJailFind').value,bantime:+$('#abEditJailBan').value,port:$('#abEditJailPort').value.trim(),logpaths:abLines('#abEditJailLogs'),ignore_ips:abLines('#abEditJailIgnore'),banaction:$('#abEditJailBanaction').value,chain:$('#abEditJailChain').value.trim(),local_ban:abChecked('#abEditJailLocal'),waf_blacklist:abChecked('#abEditJailWaf'),cloudflare_ban:abChecked('#abEditJailCf')};if(!j.name)return toast('Jail 名称不能为空','error');if(j.backend==='systemd'&&!j.journalmatch)return toast('systemd 日志来源需要 journalmatch','error');if(i<0)_abJails.push(j);else _abJails[i]=j;syncAutobanCatalog();clearAutobanEditor('jail');renderAutobanResources()}
+function copyAutobanJail(i){const j=JSON.parse(JSON.stringify(_abJails[i]));j.name=j.name+'-copy';j.enabled=false;_abJails.push(j);syncAutobanCatalog();renderAutobanResources()}
+async function deleteAutobanJail(i){const jail=_abJails[i],status=await api(`autoban_jails/${encodeURIComponent(jail.name)}/status`);const detail=status?.running?`当前运行中，封禁 ${status.currently_banned||0} 个 IP（累计 ${status.total_banned||0}）`:'当前未运行或尚未应用';if(confirm(`删除 Jail ${jail.name}？\n${detail}`)){_abJails.splice(i,1);syncAutobanCatalog();renderAutobanResources()}}
+function newAutobanFilter(){showAutobanFilterEditor(null)}
+function editAutobanFilter(name){showAutobanFilterEditor(name)}
+function showAutobanFilterEditor(name){const f=_abFilters.find(x=>x.name===name)||{name:'',failregex:'',ignoreregex:''};const used=_abJails.filter(j=>j.filter===name).map(j=>j.name);autobanEditor('filter').innerHTML=`<div class="autoban-editor"><h4>${name?'编辑':'新建'} Filter</h4><div class="form-group"><label>名称</label><input id="abEditFilterName" value="${escapeHtml(f.name)}"></div>${name?'<div class="hint">重命名时同步更新引用此 Filter 的面板 Jail。</div>':''}<div class="form-group"><label>failregex</label><textarea id="abEditFailregex">${escapeHtml(f.failregex)}</textarea></div><div class="form-group"><label>ignoreregex</label><textarea id="abEditIgnoreregex">${escapeHtml(f.ignoreregex||'')}</textarea></div>${used.length?`<div class="autoban-dependency">此 Filter 正被以下 Jail 使用：<code>${used.join(', ')}</code></div>`:''}<div class="form-group"><label>测试日志样例</label><textarea id="abFilterSample" placeholder="粘贴一行或多行日志"></textarea></div><pre id="abFilterTestResult" aria-live="polite"></pre><div class="autoban-inline-actions"><button class="btn" onclick="testAutobanFilter()">测试正则</button><button class="btn btn-primary" onclick="commitAutobanFilter('${name||''}')">写入草稿</button><button class="btn" onclick="clearAutobanEditor('filter')">取消</button></div></div>`}
+function commitAutobanFilter(oldName){const f={name:$('#abEditFilterName').value.trim(),failregex:$('#abEditFailregex').value.trim(),ignoreregex:$('#abEditIgnoreregex').value.trim()};if(!f.name||!f.failregex)return toast('名称和 failregex 不能为空','error');if(!/^[A-Za-z0-9_-]+$/.test(f.name)||!f.failregex.includes('<HOST>'))return toast('名称格式无效或 failregex 缺少 <HOST>','error');if(_abCatalog.some(x=>x.name===f.name&&x.name!==oldName))return toast('Filter 名称已存在','error');const i=_abFilters.findIndex(x=>x.name===oldName);if(i<0)_abFilters.push(f);else{_abFilters[i]=f;if(oldName!==f.name)_abJails.forEach(j=>{if(j.filter===oldName)j.filter=f.name})}syncAutobanCatalog();clearAutobanEditor('filter');renderAutobanResources()}
+function copyAutobanFilter(name){const f=_abFilters.find(x=>x.name===name);if(!f)return;let copy=name+'-copy',n=2;while(_abCatalog.some(x=>x.name===copy))copy=name+'-copy-'+n++;_abFilters.push({...f,name:copy});syncAutobanCatalog();renderAutobanResources()}
+function deleteAutobanFilter(name){const used=_abJails.filter(j=>j.filter===name).map(j=>j.name);if(used.length)return toast('此 Filter 正被以下 Jail 使用：'+used.join(', '),'error');if(confirm(`删除 Filter ${name}？`)){_abFilters=_abFilters.filter(f=>f.name!==name);syncAutobanCatalog();renderAutobanResources()}}
+function syncAutobanCatalog(){const system=_abCatalog.filter(f=>f.owner==='system');_abCatalog=[...system,..._abFilters.map(f=>({name:f.name,owner:'panel',used_by:_abJails.filter(j=>j.filter===f.name).map(j=>j.name),definition:f}))].sort((a,b)=>a.name.localeCompare(b.name))}
+async function testAutobanFilter(){const r=await api('autoban_filter_test',{method:'POST',body:{filter:{name:$('#abEditFilterName').value.trim(),failregex:$('#abEditFailregex').value,ignoreregex:$('#abEditIgnoreregex').value},sample:$('#abFilterSample').value}});$('#abFilterTestResult').textContent=r?.ok?`测试命中：${r.matches||0}\n提取 IP：${(r.hosts||[]).join(', ')||'无'}\n\n${r.output||''}`:r?.output||r?.detail||'测试失败'}
+async function page_autoban(){
+  const seq=_navSeq;
+  if(currentNodeUnreachable()){showNodeUnreachable('自动封禁');return;}
+  const d=await api('autoban_config');if(!navRequestAlive(seq))return;if(!d||d.error){showNodeUnreachable('自动封禁');return;}const catalog=await api('autoban_catalog');if(!navRequestAlive(seq))return;if(!catalog||catalog.error){showNodeUnreachable('自动封禁');return;}const c=d.config||{},s=d.status||{};
+  _abJails=JSON.parse(JSON.stringify(c.jails||[]));_abFilters=JSON.parse(JSON.stringify(c.custom_filters||[]));_abCatalog=catalog.filters||[];
+  const enabled=c.enabled, active=s.output&&/Status for the jail|active|running/i.test(s.output), currentBans=(s.output?.match(/Currently banned:\s*(\d+)/i)||[])[1]||0;
+  const mainJailGenerated=!!d.main_jail_generated;
+  const preset=autobanPresetName(c);
+  const presetHint={loose:'10 分钟内打 8 次再封 30 分钟',standard:'10 分钟内打 5 次再封 1 小时',strict:'10 分钟内打 3 次再封 1 天',custom:'当前是自定义阈值，可在高级设置里改'}[preset];
+  setMain(`<div class="autoban-hero"><div><h1>自动封禁</h1><p>反复打网站的 IP 会被暂时封禁。不会修改 1Panel 的 SSH 防护。</p></div></div>
+<div id="abSimpleView" class="card autoban-card autoban-simple">
+  <div class="autoban-simple-controls"><div class="autoban-simple-protect"><div class="autoban-simple-status"><span class="badge ${enabled?'badge-success':'badge-danger'}">${enabled?'保护已开启':'保护未开启'}</span><div class="autoban-muted">当前封禁 ${currentBans} 个 IP · Fail2ban ${active?'运行中':'待检查'} · ${c.local_ban?'本机防火墙':''}${c.waf_blacklist?' · WAF 黑名单':''}${c.cloudflare_ban?' · Cloudflare':''}</div></div><button class="btn ${enabled?'btn-danger':'btn-primary'}" onclick="toggleAutobanProtection()">${enabled?'关闭保护':'开启保护'}</button></div><div class="autoban-simple-preset"><label>灵敏度</label><div class="autoban-presets"><button class="btn btn-sm ${preset==='loose'?'btn-primary':''}" onclick="applyAutobanPreset('loose')">宽松</button><button class="btn btn-sm ${preset==='standard'?'btn-primary':''}" onclick="applyAutobanPreset('standard')">标准</button><button class="btn btn-sm ${preset==='strict'?'btn-primary':''}" onclick="applyAutobanPreset('strict')">严格</button></div><div class="hint">${presetHint}</div></div></div>
+  <div class="autoban-manual"><div class="form-group"><label>手动操作 IP</label><input id="abManualIp" placeholder="例如 203.0.113.9…" autocomplete="off"></div><button class="btn btn-danger btn-sm" onclick="manualAutoban('ban')">手动封禁</button><button class="btn btn-sm autoban-secondary" onclick="manualAutoban('unban')">手动解封</button></div>
+</div>
+<details id="abAdvanced" class="autoban-advanced"><summary>高级设置</summary>
+<div class="autoban-hero-actions" style="margin:10px 0 12px"><button class="btn btn-primary" onclick="saveAutoban()">保存配置（不重启）</button><button class="btn btn-danger" onclick="restartAutoban()">应用配置并重启</button></div>
+<div class="autoban-summary-grid"><div class="autoban-stat"><div class="label">自动封禁状态</div><div class="value"><span class="badge ${enabled?'badge-success':'badge-danger'}">${enabled?'已启用':'已关闭'}</span></div><div class="autoban-muted">主 Jail: ${escapeHtml(c.jail_name||'—')}</div></div><div class="autoban-stat"><div class="label">Fail2ban 进程</div><div class="value"><span class="badge ${active?'badge-success':'badge-warn'}">${active?'运行中':'待检查'}</span></div><div class="autoban-muted">当前封禁 IP：${currentBans}</div></div><div class="autoban-stat"><div class="label">附加 Jail</div><div class="value">${(c.jails||[]).filter(j=>j.enabled).length} / ${(c.jails||[]).length}</div><div class="autoban-muted">实际生效 = 总开关 + Jail 开关</div></div><div class="autoban-stat"><div class="label">封禁动作</div><div class="value" style="font-size:15px">${c.local_ban?'本机防火墙':'未启用'}</div><div class="autoban-muted">${c.waf_blacklist?'同步 WAF 黑名单':''}${c.cloudflare_ban?' · Cloudflare':''}</div></div></div>
+<div class="autoban-policy-grid"><div class="card autoban-card"><div class="autoban-jails-toolbar"><div><h3>主 Jail</h3></div><div class="row"><span id="abMainJailStatus" class="badge ${mainJailGenerated?'badge-success':'badge-warn'}">${mainJailGenerated?'已生效':'未生效'}</span><button id="abMainJailEdit" class="btn btn-sm" ${mainJailGenerated?'':'disabled'} onclick="setMainJailEditable(true)">修改</button><button id="abMainJailSave" class="btn btn-primary btn-sm" ${mainJailGenerated?'disabled':''} onclick="saveMainJail()">保存</button></div></div><div class="hint">${mainJailGenerated?'已写入 Fail2ban。当前是只读预设，点「修改」后才能改。':'当前是面板预设，尚未写入 Fail2ban。保存后才会生效。'} 下面的阈值和动作是主 Jail 的共享基础；附加 Jail 可单独覆盖阈值。</div><div class="autoban-switches"><label class="autoban-switch"><input type="checkbox" id="abEnabled" ${enabled?'checked':''}/>启用 WAF 自动封禁</label><label class="autoban-switch"><input type="checkbox" id="abLocal" ${c.local_ban?'checked':''}/>本机防火墙</label><label class="autoban-switch"><input type="checkbox" id="abWaf" ${c.waf_blacklist?'checked':''}/>写入 WAF 黑名单</label><label class="autoban-switch"><input type="checkbox" id="abCf" ${c.cloudflare_ban?'checked':''}/>Cloudflare 封禁</label><label class="autoban-switch"><input type="checkbox" id="abRealIp" ${c.cf_real_ip_enabled?'checked':''}/>启用真实 IP</label></div><div class="autoban-fields" style="margin-top:14px"><div class="form-group"><label>Jail 名称</label><input id="abJail" value="${escapeHtml(c.jail_name||'')}" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>Filter 名称</label><input id="abFilter" value="${escapeHtml(c.filter_name||'')}" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>设置端口</label><input id="abPort" value="${escapeHtml(c.port||'80,443')}" placeholder="80,443…" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>匹配状态码</label><input id="abCodes" value="${(c.status_codes||[]).join(',')}" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>最大重试次数</label><input id="abMax" type="number" value="${c.maxretry||5}" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>统计窗口（秒）</label><input id="abFind" type="number" value="${c.findtime||600}" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>封禁时长（秒）</label><input id="abBan" type="number" value="${c.bantime||3600}" ${mainJailGenerated?'disabled':''}></div><div class="form-group"><label>封禁方式</label><select id="abBanaction" ${mainJailGenerated?'disabled':''}><option value="iptables-allports" ${c.banaction==='iptables-allports'?'selected':''}>iptables-allports</option><option value="iptables-multiport" ${c.banaction==='iptables-multiport'?'selected':''}>iptables-multiport</option><option value="firewallcmd-ipset" ${c.banaction==='firewallcmd-ipset'?'selected':''}>firewallcmd-ipset</option><option value="ufw" ${c.banaction==='ufw'?'selected':''}>ufw</option></select></div><div class="form-group"><label>防火墙链</label><input id="abChain" value="${escapeHtml(c.chain||'INPUT')}" ${mainJailGenerated?'disabled':''}></div></div></div>
+<div class="card autoban-card"><div class="autoban-jails-toolbar"><div><h3>共享策略</h3></div><button class="btn btn-sm" onclick="detectAutobanLogpaths()">再次探测</button></div><div class="form-group"><label>日志路径（每行一个，已按 1Panel v1/v2 自动探测）</label><textarea id="abLogpaths" style="height:92px">${(c.logpaths||[]).join('\n')}</textarea><div id="abDetectedLogpaths" class="hint ab-detected-logpaths">探测到：${(d.detected_logpaths||[]).join('<br>')||'使用内置默认路径'}</div></div><div class="form-group"><label>忽略 IP/CIDR（每行一个）</label><textarea id="abIgnoreIps" style="height:70px">${(c.ignore_ips||[]).join('\n')}</textarea></div></div></div>
+<div class="autoban-resource-columns">
+<div class="card autoban-card"><div class="autoban-jails-toolbar"><div><h3>附加 Jails</h3><div class="hint" style="margin:0">每个 Jail 可独立选择 Filter、日志、端口和封禁动作；空字段继承共享策略。</div></div><button class="btn btn-primary btn-sm" onclick="newAutobanJail()">新建 Jail</button></div><div id="abDependencySummary" class="autoban-dependency"></div><div class="hint">依赖链：日志来源 → Filter 提取 IP → Jail 统计触发 → 执行封禁动作</div><div id="abJailResources" class="autoban-resource-list"></div><div id="abResourceEditor"></div></div>
+<div class="card autoban-card"><div class="autoban-jails-toolbar"><div><h3>自定义 Filter</h3><div class="hint" style="margin:0">默认仅显示面板创建且可编辑的 Filter；删除被引用的 Filter 会被阻止。</div></div><div class="row"><button class="btn btn-sm" onclick="showSystemFilters()">查看系统 Filter</button><button class="btn btn-primary btn-sm" onclick="newAutobanFilter()">新建 Filter</button></div></div><div id="abFilterResources" class="autoban-resource-list"></div><div id="abFilterResourceEditor"></div></div></div>
+<div class="autoban-tools-grid">
+<div class="card autoban-card"><h3>备份与检查</h3>
+<div class="autoban-inline-actions"><button class="btn btn-sm" onclick="previewAutobanConfig()">查看将写入的文件</button><button class="btn btn-sm" onclick="validateAutobanDraft()">校验草稿</button><button class="btn btn-sm" onclick="$('#abImportFile').click()">恢复备份</button><input id="abImportFile" type="file" accept="application/json" hidden onchange="importAutobanConfig(this)"><button class="btn btn-sm" onclick="exportAutobanConfig()">导出 JSON</button></div>
+<pre id="abPreviewOutput" class="autoban-status" aria-live="polite">尚未预览</pre></div>
+<div class="card autoban-card"><h3>Cloudflare 与真实 IP</h3>
+<div class="form-group"><label>Cloudflare API 配置</label><div class="autoban-fields"><input id="abCfEmail" aria-label="Cloudflare 邮箱" value="${escapeHtml(c.cloudflare_email||'')}" placeholder="邮箱…"><input id="abCfKey" aria-label="Cloudflare API 密钥" type="password" value="${escapeHtml(c.cloudflare_api_key||'')}" placeholder="API 密钥 / 令牌…"><input id="abCfNote" aria-label="Cloudflare 备注" value="${escapeHtml(c.cloudflare_note||'')}" placeholder="备注…"><select id="abRealIpHeader" aria-label="真实 IP Header"><option value="CF-Connecting-IP" ${c.real_ip_header==='CF-Connecting-IP'?'selected':''}>CF-Connecting-IP</option><option value="X-Forwarded-For" ${c.real_ip_header==='X-Forwarded-For'?'selected':''}>X-Forwarded-For</option><option value="X-Real-IP" ${c.real_ip_header==='X-Real-IP'?'selected':''}>X-Real-IP</option><option value="True-Client-IP" ${c.real_ip_header==='True-Client-IP'?'selected':''}>True-Client-IP</option></select></div><label class="autoban-switch" style="margin-top:8px"><input type="checkbox" id="abRealIpRecursive" ${c.real_ip_recursive?'checked':''}/>real_ip_recursive</label><textarea id="abCfRanges" style="height:90px;margin-top:8px">${(c.cf_real_ip_ranges||[]).join('\n')}</textarea></div></div>
+<div class="card autoban-card autoban-tools-span"><h3>诊断</h3>
+<div class="form-group"><label>忽略正则</label><input id="abIgnoreRegex" value="${escapeHtml(c.ignore_regex||'')}"></div>
+<div class="form-group"><label>自定义 Filter（JSON，只读）</label><textarea id="abFilters" readonly style="height:120px;font-family:monospace;font-size:12px">${escapeHtml(JSON.stringify(c.custom_filters||[],null,2))}</textarea></div>
+<pre id="abStatus" class="autoban-status" aria-live="polite">${escapeHtml(translateFail2banOutput(s.output||''))}</pre>
+<button class="btn btn-sm" style="margin-top:10px;background:var(--border)" onclick="refreshAutobanStatus()">刷新状态</button></div></div>
+
+</details>`);
+  renderAutobanResources();
+  refreshAutobanJailStatuses();
+  previewAutobanConfig();
+}
+function readJails(){return JSON.parse(JSON.stringify(_abJails))}
+function autobanPayload(){return {enabled:abChecked('#abEnabled'),local_ban:abChecked('#abLocal'),banaction:$('#abBanaction').value.trim(),chain:$('#abChain').value.trim(),jail_name:$('#abJail').value.trim(),filter_name:$('#abFilter').value.trim(),port:$('#abPort').value.trim(),maxretry:+$('#abMax').value,findtime:+$('#abFind').value,bantime:+$('#abBan').value,status_codes:$('#abCodes').value.split(',').map(x=>x.trim()).filter(Boolean),logpaths:abLines('#abLogpaths'),ignore_ips:abLines('#abIgnoreIps'),ignore_regex:$('#abIgnoreRegex').value,custom_filters:JSON.parse(JSON.stringify(_abFilters)),jails:readJails(),waf_blacklist:abChecked('#abWaf'),cloudflare_ban:abChecked('#abCf'),cloudflare_email:$('#abCfEmail').value.trim(),cloudflare_api_key:$('#abCfKey').value.trim(),cloudflare_note:$('#abCfNote').value.trim(),cf_real_ip_enabled:abChecked('#abRealIp'),real_ip_header:$('#abRealIpHeader').value.trim(),real_ip_recursive:abChecked('#abRealIpRecursive'),cf_real_ip_ranges:abLines('#abCfRanges')}}
+function setMainJailEditable(on){['abJail','abFilter','abPort','abCodes','abMax','abFind','abBan','abBanaction','abChain'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=!on});const edit=$('#abMainJailEdit'),save=$('#abMainJailSave');if(edit)edit.disabled=!!on;if(save)save.disabled=!on}
+async function saveMainJail(){await saveAutoban()}
+async function detectAutobanLogpaths(){const r=await api('autoban_config');if(!r)return;const paths=r.detected_logpaths||[];if($('#abLogpaths'))$('#abLogpaths').value=(r.detected_logpaths||[]).join('\n');if($('#abDetectedLogpaths'))$('#abDetectedLogpaths').innerHTML=paths.length?'探测到：'+paths.join('<br>'):'探测到：使用内置默认路径';toast(paths.length?'已填入探测结果，保存后生效':'未探测到现存日志，已填入内置默认路径')}
+async function validateAutobanDraft(){const r=await api('autoban_validate',{method:'POST',body:autobanPayload()});if(r?.ok)toast('草稿校验通过');else toast(r?.detail||'草稿校验失败','error');return r}
+async function previewAutobanConfig(){const r=await api('autoban_preview',{method:'POST',body:autobanPayload()});if(!r?.ok)return toast(r?.detail||'预览失败','error');$('#abPreviewOutput').textContent=['# waf-panel-autoban.local',r.jail_local,...Object.entries(r.filters||{}).flatMap(([name,text])=>['',`# filter.d/${name}.conf`,text])].join('\n')}
+function exportAutobanConfig(){const blob=new Blob([JSON.stringify(autobanPayload(),null,2)],{type:'application/json'}),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='waf-panel-autoban.json';link.click();URL.revokeObjectURL(link.href)}
+function applyImportedAutobanConfig(cfg){const values={abJail:cfg.jail_name,abFilter:cfg.filter_name,abPort:cfg.port,abMax:cfg.maxretry,abFind:cfg.findtime,abBan:cfg.bantime,abCodes:(cfg.status_codes||[]).join(','),abBanaction:cfg.banaction,abChain:cfg.chain,abLogpaths:(cfg.logpaths||[]).join('\n'),abIgnoreIps:(cfg.ignore_ips||[]).join('\n'),abIgnoreRegex:cfg.ignore_regex,abCfEmail:cfg.cloudflare_email,abCfKey:cfg.cloudflare_api_key,abCfNote:cfg.cloudflare_note,abRealIpHeader:cfg.real_ip_header,abCfRanges:(cfg.cf_real_ip_ranges||[]).join('\n')};Object.entries(values).forEach(([id,value])=>{const el=document.getElementById(id);if(el)el.value=value??''});const checks={abEnabled:cfg.enabled,abLocal:cfg.local_ban,abWaf:cfg.waf_blacklist,abCf:cfg.cloudflare_ban,abRealIp:cfg.cf_real_ip_enabled,abRealIpRecursive:cfg.real_ip_recursive};Object.entries(checks).forEach(([id,value])=>{const el=document.getElementById(id);if(el)el.checked=!!value});_abJails=JSON.parse(JSON.stringify(cfg.jails||[]));_abFilters=JSON.parse(JSON.stringify(cfg.custom_filters||[]));syncAutobanCatalog();renderAutobanResources()}
+async function importAutobanConfig(input){try{const cfg=JSON.parse(await input.files[0].text()),r=await api('autoban_validate',{method:'POST',body:cfg});if(!r?.ok)throw new Error(r?.detail||'校验失败');applyImportedAutobanConfig(r.config);toast('配置已导入草稿，尚未保存')}catch(e){toast('导入失败：'+e.message,'error')}finally{input.value=''}}
+async function refreshAutobanJailStatuses(){await Promise.all(_abJails.map(async(j,i)=>{const r=await api(`autoban_jails/${encodeURIComponent(j.name)}/status`),el=$(`#abJailRuntime-${i}`);if(!el)return;el.className=`badge ${r?.running?'badge-success':'badge-warn'}`;el.textContent=r?.running?'运行中':'未运行';if(r?.running)el.title=`当前封禁 ${r.currently_banned||0} · 累计 ${r.total_banned||0}`;else el.removeAttribute('title')}))}
+
+function autobanPresetName(c){const max=+(c.maxretry||5),find=+(c.findtime||600),ban=+(c.bantime||3600);if(max===8&&find===300&&ban===1800)return 'loose';if(max===3&&find===600&&ban===86400)return 'strict';if(max===5&&find===600&&ban===3600)return 'standard';return 'custom'}
+async function saveAndApplyAutoban(extra){let body;try{body=Object.assign(autobanPayload(),extra||{})}catch(e){return}if(body.cloudflare_ban&&!body.cloudflare_api_key)return toast('已勾选 Cloudflare 封禁，请先在高级设置填写 API 密钥','error');const r=await api('autoban_config',{method:'POST',body});if(!(r&&r.ok)) return toast(r?.detail||'保存失败','error');toast(r.message||'已保存，正在应用...');await restartAutoban();page_autoban()}
+async function toggleAutobanProtection(){const on=abChecked('#abEnabled');if(on){if(!confirm('关闭后将停止面板自己的自动封禁，不会改 SSH 防护。确定关闭？'))return;return saveAndApplyAutoban({enabled:false})}if($('#abEnabled')){$('#abEnabled').checked=true;$('#abLocal').checked=true;$('#abWaf').checked=true}return saveAndApplyAutoban({enabled:true,local_ban:true,waf_blacklist:true})}
+async function applyAutobanPreset(name){const map={loose:{maxretry:8,findtime:300,bantime:1800},standard:{maxretry:5,findtime:600,bantime:3600},strict:{maxretry:3,findtime:600,bantime:86400}};const p=map[name];if(!p)return;if($('#abMax')){$('#abMax').value=p.maxretry;$('#abFind').value=p.findtime;$('#abBan').value=p.bantime}return saveAndApplyAutoban(p)}
+async function saveAutoban(){let config;try{config=autobanPayload()}catch(e){return}const r=await api('autoban_config',{method:'POST',body:config});if(r&&r.ok){toast(r.message);page_autoban()}else toast(r?.detail||'保存失败','error')}
+async function quickStartAutoban(){return toggleAutobanProtection()}
+async function restartAutoban(){const r=await api('autoban_restart',{method:'POST'});if(r&&r.ok){toast('fail2ban 已重启');refreshAutobanStatus()}else{toast('重启失败','error');if(r)$('#abStatus').textContent=r.output||''}}
+function translateFail2banOutput(text){return String(text||'').replace(/Status for the jail/gi,'Jail 状态').replace(/Currently banned/gi,'当前封禁').replace(/Total banned/gi,'累计封禁').replace(/Banned IP list/gi,'封禁 IP 列表').replace(/File list/gi,'文件列表').replace(/Jail list/gi,'Jail 列表').replace(/active/gi,'运行中').replace(/inactive/gi,'未运行').replace(/enabled/gi,'已启用').replace(/disabled/gi,'已停用')}
+async function refreshAutobanStatus(){const r=await api('autoban_status');if(r)$('#abStatus').textContent=translateFail2banOutput(r.output||'')}
+async function manualAutoban(op){const ip=$('#abManualIp').value.trim();if(!ip)return;const r=await api(op==='ban'?'autoban_ban':'autoban_unban',{method:'POST',body:{ip}});if(r&&r.ok){toast(op==='ban'?'已封禁':'已解封');refreshAutobanStatus()}else{toast('操作失败','error');if(r)$('#abStatus').textContent=r.output||''}}
+
+async function page_pages(){
+  const seq=_navSeq;
+  if(currentNodeUnreachable()){showNodeUnreachable('拦截页面');return;}
+  const d=await api('pages');if(!navRequestAlive(seq))return;if(!d||d.error){showNodeUnreachable('拦截页面');return;}
+  setMain(`<h1>拦截页面</h1><div class="card"><table><thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+<tbody>${d.pages.map(p=>`<tr><td><code>${p.name}</code></td><td>${(p.size/1024).toFixed(1)}KB</td><td>${new Date(p.mtime*1000).toLocaleString()}</td><td><button class="btn btn-primary btn-sm" onclick="editPage('${p.name}')">编辑</button></td></tr>`).join('')}</tbody></table></div>`);
+}
+async function editPage(name){
+  const d=await api('page_get',{params:{name}});if(!d)return;
+  setMain(`<h1>编辑: ${name}</h1><div class="card"><textarea id="pgContent" style="height:60vh;font-family:monospace;font-size:12px">${escapeHtml(d.content)}</textarea>
+<div class="row" style="margin-top:12px"><button class="btn btn-primary" onclick="savePage('${name}')">保存并重载</button><button class="btn" style="background:var(--border)" onclick="page_pages()">← 返回</button></div></div>`);
+}
+async function savePage(name){const r=await api('page_save',{method:'POST',body:{name,content:$('#pgContent').value}});if(r&&r.ok)toast('已保存并重载')}
+const NODE_KEY='waf_current_node';
+async function loadNodes(opt={}){
+  const d=await api('nodes',{params:opt.probe?{probe:1}:{}}); if(!d||d.error) return d;
+  const nodes=d.nodes||[];
+  let cur=_nodesCache.current_id;
+  if(!cur){try{cur=localStorage.getItem(NODE_KEY)||''}catch(e){}}
+  if(!nodes.some(n=>n.id===cur)) cur=nodes[0]?nodes[0].id:'';
+  _nodesCache={current_id:cur,nodes};
+  renderNodeList(_nodesCache);
+  return _nodesCache;
+}
+function renderNodeList(d){
+  const box=$('#nodeList');
+  if(!box) return;
+  box.innerHTML=(d.nodes||[]).map(n=>{
+    const cls=['node-item', n.id===d.current_id?'active':'', n.online?'':'offline'].filter(Boolean).join(' ');
+    return `<button type="button" class="${cls}" onclick="switchNode('${escapeHtml(n.id)}')"><span class="name">${escapeHtml(n.name||n.id)}</span><span class="meta">Agent${nodeStatusDot(n)}</span></button>`;
+  }).join('')||'<div class="hint">暂无节点</div>';
+}
+function switchNode(id){
+  if(!id||id===_nodesCache.current_id) return;
+  _nodesCache.current_id=id;
+  try{localStorage.setItem(NODE_KEY,id)}catch(e){}
+  renderNodeList(_nodesCache);
+  nav(_currentPage);
+}
+async function page_nodes(){
+  const seq=_navSeq;
+  if((_nodesCache.nodes||[]).length) renderNodesPage(_nodesCache);
+  const d=await loadNodes({probe:true}); if(!navRequestAlive(seq))return;
+  if(!d||d.error){setMain(`<h1>节点</h1><div class="card"><p>${escapeHtml((d&&d.message)||'读取节点失败')}</p></div>`);return}
+  renderNodesPage(d);
+}
+function renderNodesPage(d){
+  const rows=(d.nodes||[]).map(n=>{
+    const extra=n.status==='online'?'':escapeHtml(n.message||'');
+    const mark=n.id===d.current_id?'<div class="hint">当前操作对象</div>':'';
+    return `<tr><td>${escapeHtml(n.name||n.id)}${mark}</td><td><code>${escapeHtml(n.url||'')}</code></td><td>${nodeStatusBadge(n)}${extra?`<div class="node-status-note">${extra}</div>`:''}</td><td><button class="btn btn-danger btn-sm" onclick="removeNode('${escapeHtml(n.id)}')">删除</button></td></tr>`;
+  }).join('');
+  setMain(`<h1>节点</h1>
+<div class="card"><div class="flex"><p class="hint" style="margin:0">Agent 地址和 Token 来自目标机器上 waf-panel agent 的安装输出。Token 在插件里加密保存，页面不会再显示。</p><button class="btn btn-sm" onclick="refreshNodes()">重新检测</button></div>
+<table><thead><tr><th>名称</th><th>地址</th><th>连接状态</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="empty">暂无节点</td></tr>'}</tbody></table></div>
+<div class="nodes-setup-grid">
+<div class="card"><h3 class="section-title">添加 Agent</h3>
+<div class="form-group"><label>名称</label><input id="nodeName" placeholder="例如：香港 1"></div>
+<div class="form-group"><label>Agent 地址</label><input id="nodeUrl" placeholder="http://IP:10087"></div>
+<div class="form-group"><label>Agent Token</label><input id="nodeToken" type="password" autocomplete="off" placeholder="安装时打印的 Token"></div>
+<button class="btn btn-primary btn-sm" onclick="addRemoteNode()">添加</button></div></div>`);
+}
+async function addRemoteNode(){
+  const r=await api('nodes',{method:'POST',body:{name:$('#nodeName').value.trim(),url:$('#nodeUrl').value.trim(),token:$('#nodeToken').value.trim()}});
+  if(r&&r.ok){
+    const n=r.node||{};
+    if(!_nodesCache.current_id&&n.id){_nodesCache.current_id=n.id;try{localStorage.setItem(NODE_KEY,n.id)}catch(e){}}
+    toast(n.online?'已添加，连接正常':(n.message||'已添加，但连接失败'), n.online?'success':'error');
+    page_nodes();
+  }
+  else toast((r&&r.message)||'添加失败','error');
+}
+async function refreshNodes(){ toast('正在检测连接'); page_nodes(); }
+async function removeNode(id){
+  if(!confirm('删除这个 Agent？只删除插件里的记录，不影响目标机器。')) return;
+  const r=await api('nodes/delete',{method:'POST',body:{id}});
+  if(r&&r.ok){ if(_nodesCache.current_id===id)_nodesCache.current_id=''; toast('已删除'); page_nodes(); }
+  else toast((r&&r.message)||'删除失败','error');
+}
+loadNodes().then(()=>nav(pageFromHash()));
+</script>
+</body>
+</html>
