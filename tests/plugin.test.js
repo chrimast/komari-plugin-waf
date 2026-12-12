@@ -5,24 +5,38 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const Module = require("node:module");
 
+const MACHINE = "123e4567-e89b-42d3-a456-426614174000";
+const OFFLINE = "223e4567-e89b-42d3-a456-426614174000";
+const FP = Array.from({ length: 32 }, (_, i) => (i * 7 + 3).toString(16).padStart(2, "0").toUpperCase().slice(-2)).join(":");
+const FP2 = FP.replace(/^../, "FF");
+const TOKEN = "tok_AbCdEfGhIjKlMnOpQrStUvWx";
+
 function response() {
-  return { headers: {}, statusCode: 200, body: "", setHeader(name, value) { this.headers[name.toLowerCase()] = value; }, end(value) { this.body = value == null ? "" : String(value); } };
+  return { headers: {}, statusCode: 200, body: "", chunks: [], ended: false, setHeader(name, value) { this.headers[name.toLowerCase()] = value; }, write(chunk) { this.chunks.push(Buffer.from(chunk)); }, end(value) { this.ended = true; this.body = value == null ? "" : String(value); } };
+}
+
+function infoLine(over) {
+  return "WAFPLUGIN_INFO=" + JSON.stringify({ port: 10087, token: TOKEN, fingerprint: FP, version: "abc1234", ...over });
 }
 
 async function withPlugin(fn) {
   const storage = fs.mkdtempSync(path.join(os.tmpdir(), "waf-plugin-"));
   const originalLoad = Module._load;
   const routes = new Map();
-  const komari = { clients: [], execParams: null, execError: null, execReply: { task_id: "task-1" }, taskResult: null, taskError: null, crons: [] };
+  const komari = {
+    clients: [{ uuid: MACHINE, name: "hk-1", ipv4: "203.0.113.20", ipv6: "", os: "linux" }, { uuid: OFFLINE, name: "off", ipv4: "203.0.113.21", online: false }],
+    execParams: null, execError: null, execReply: { task_id: "task-1" }, taskResult: null, taskError: null, crons: [], execCalls: [],
+  };
   const mockServer = {
     route(method, url, handler) { routes.set(method + " " + url, handler); },
     cron(expression, handler) { komari.crons.push({ expression, handler }); },
     async call(method, params) {
       if (method === "admin:listClients") return komari.clients;
       if (method === "common:getNodesLatestStatus") return Object.fromEntries(komari.clients.map((c) => [c.uuid, { online: c.online !== false }]));
-      if (method === "admin:exec") { komari.execParams = params; if (komari.execError) throw komari.execError; return komari.execReply; }
+      if (method === "admin:exec") { komari.execParams = params; komari.execCalls.push(params); if (komari.execError) throw komari.execError; return komari.execReply; }
       if (method === "admin:getSpecificTaskResult") { if (komari.taskError) throw komari.taskError; return komari.taskResult; }
       throw new Error("unexpected RPC " + method);
     },
@@ -30,29 +44,40 @@ async function withPlugin(fn) {
   Module._load = function (request, parent, isMain) { return request === "server" ? mockServer : originalLoad.call(this, request, parent, isMain); };
   global.__storageDir__ = storage;
   const originalFetch = global.fetch;
+  global.fetch = async (url) => { throw new Error("unexpected fetch " + url); };
   const agent = { calls: [], reply: () => ({ status: 200, body: { ok: true } }) };
-  global.fetch = async (url, init) => {
-    const call = { url: String(url), method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : undefined, redirect: init.redirect };
-    agent.calls.push(call);
-    const answer = agent.reply(call);
-    if (answer.throw) throw answer.throw;
-    return { status: answer.status, async text() { return typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body); } };
-  };
   const target = require.resolve("../waf/index");
   delete require.cache[target];
   let plugin;
   try {
     plugin = require(target);
     plugin.load();
-    const admin = { context: { principal: { roles: ["admin"], username: "tester" } }, headers: { host: "monitor.example" } };
+    plugin._test.setTransport(async (node, method, requestPath, body, timeoutMs) => {
+      const call = { node, method, path: requestPath, body: body === undefined ? undefined : JSON.parse(body), timeoutMs };
+      agent.calls.push(call);
+      const answer = agent.reply(call);
+      if (answer.throw) throw answer.throw;
+      return { status: answer.status, text: typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body) };
+    });
+    const admin = { context: { principal: { roles: ["admin"], username: "tester" } } };
     const headers = { host: "monitor.example", origin: "https://monitor.example", "content-type": "application/json" };
     const call = async (method, suffix, { query, body, as = admin, hdrs = headers } = {}) => {
       const res = response();
-      await routes.get(method + " /api/waf" + suffix)({ ...as, headers: as.headers && as === admin ? hdrs : (as.headers || hdrs), query: query || {}, body: body === undefined ? undefined : JSON.stringify(body) }, res);
-      return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null, raw: res.body, headers: res.headers };
+      await routes.get(method + " /api/waf" + suffix)({ ...as, headers: as === admin ? hdrs : (as.headers || hdrs), query: query || {}, body: body === undefined ? undefined : JSON.stringify(body) }, res);
+      return { status: res.statusCode, json: res.body && !res.chunks.length ? JSON.parse(res.body) : null, raw: res.body, res, headers: res.headers };
     };
-    const addNode = async (extra) => (await call("POST", "/admin/nodes", { body: { name: "hk", url: "http://203.0.113.10:10087", token: "secret-token-1", ...extra } }));
-    await fn({ call, addNode, agent, storage, routes, admin, headers, komari, poll: async () => { for (const c of komari.crons) await c.handler(); await new Promise((r) => setTimeout(r, 30)); } });
+    const poll = async () => { for (const c of komari.crons) await c.handler(); await new Promise((r) => setTimeout(r, 30)); };
+    // Installs a node the only way the plugin allows: through a Komari machine.
+    const installNode = async (over) => {
+      const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10087, ...(over && over.body) } });
+      assert.equal(r.status, 202, r.raw);
+      komari.taskResult = [{ stdout: "[waf-plugin] 完成\n" + infoLine(over && over.info), exit_code: 0 }];
+      await poll();
+      const nodes = (await call("GET", "/admin/nodes")).json.nodes;
+      assert.ok(nodes.length >= 1, "node was created");
+      return nodes[nodes.length - 1];
+    };
+    await fn({ call, poll, agent, komari, storage, routes, admin, headers, installNode, plugin });
   } finally {
     if (plugin) plugin.unload();
     Module._load = originalLoad;
@@ -63,99 +88,369 @@ async function withPlugin(fn) {
   }
 }
 
-test("only Komari administrators reach any route, and writes need a same-origin request", async () => {
+const decodeScript = (command) => Buffer.from(/printf %s '([A-Za-z0-9+/=]+)'/.exec(command)[1], "base64").toString("utf8");
+const commandArgs = (command) => /bash "\$f" (\S+) (\d+) (\d)/.exec(command).slice(1);
+
+test("only Komari administrators reach any route, writes need a same-origin request, and manual add is gone", async () => {
   await withPlugin(async ({ call, routes }) => {
-    for (const [method, suffix] of [["GET", "/admin/nodes"], ["POST", "/admin/nodes"], ["POST", "/admin/nodes/delete"], ["GET", "/admin/agent"], ["POST", "/admin/agent"]]) {
+    assert.equal(routes.has("POST /api/waf/admin/nodes"), false, "there is no way to add an agent by hand");
+    const all = [["GET", "/admin/nodes"], ["POST", "/admin/nodes/forget"], ["GET", "/admin/agent"], ["POST", "/admin/agent"], ["GET", "/admin/machines"], ["GET", "/admin/jobs"], ["POST", "/admin/install"], ["POST", "/admin/upgrade"], ["POST", "/admin/uninstall"], ["GET", "/admin/agent-latest"], ["GET", "/admin/update/check"], ["GET", "/admin/update-package"]];
+    for (const [method, suffix] of all) {
       assert.ok(routes.has(method + " /api/waf" + suffix), method + suffix);
-      const anon = await call(method, suffix, { as: { context: {} }, body: method === "POST" ? {} : undefined });
-      assert.equal(anon.status, 401, "anonymous " + method + suffix);
-      const user = await call(method, suffix, { as: { context: { principal: { roles: ["user"] } }, headers: {} }, body: method === "POST" ? {} : undefined });
-      assert.equal(user.status, 403, "non-admin " + method + suffix);
+      assert.equal((await call(method, suffix, { as: { context: {} }, body: method === "POST" ? {} : undefined })).status, 401, "anonymous " + method + suffix);
+      assert.equal((await call(method, suffix, { as: { context: { principal: { roles: ["user"] } }, headers: {} }, body: method === "POST" ? {} : undefined })).status, 403, "non-admin " + method + suffix);
     }
-    const crossSite = await call("POST", "/admin/nodes", { body: { name: "x", url: "http://203.0.113.10:10087", token: "t" }, hdrs: { host: "monitor.example", origin: "https://evil.example", "content-type": "application/json" } });
-    assert.equal(crossSite.status, 403);
-    assert.equal(crossSite.json.code, "csrf_origin");
-    const noOrigin = await call("POST", "/admin/nodes", { body: { name: "x", url: "http://203.0.113.10:10087", token: "t" }, hdrs: { host: "monitor.example", "content-type": "application/json" } });
-    assert.equal(noOrigin.status, 403);
+    for (const suffix of ["/admin/install", "/admin/upgrade", "/admin/uninstall", "/admin/nodes/forget", "/admin/agent"]) {
+      const cross = await call("POST", suffix, { body: { machineUuid: MACHINE }, hdrs: { host: "monitor.example", origin: "https://evil.example", "content-type": "application/json" } });
+      assert.equal(cross.status, 403, suffix);
+      assert.equal(cross.json.code, "csrf_origin");
+      assert.equal((await call("POST", suffix, { body: {}, hdrs: { host: "monitor.example", "content-type": "application/json" } })).status, 403, "no origin: " + suffix);
+    }
   });
 });
 
-test("agent tokens are stored encrypted and never returned", async () => {
-  await withPlugin(async ({ call, addNode, storage }) => {
-    const added = await addNode();
-    assert.equal(added.status, 201, added.raw);
-    assert.equal(added.raw.includes("secret-token-1"), false);
-    assert.equal(added.json.node.status, "online");
-    const listed = await call("GET", "/admin/nodes");
-    assert.equal(listed.raw.includes("secret-token-1"), false);
-    assert.equal(listed.json.nodes.length, 1);
-    const file = fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8");
-    assert.equal(file.includes("secret-token-1"), false, "token must not be on disk in clear text");
-    assert.match(file, /A256GCM/);
+test("install: lists Komari machines with their online state and existing node", async () => {
+  await withPlugin(async ({ call, installNode }) => {
+    let r = await call("GET", "/admin/machines");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.machines.map((m) => [m.name, m.online, m.ipv4, m.nodeId]), [["hk-1", true, "203.0.113.20", ""], ["off", false, "203.0.113.21", ""]]);
+    const node = await installNode();
+    r = await call("GET", "/admin/machines");
+    assert.equal(r.json.machines[0].nodeId, node.id);
+  });
+});
+
+test("install: sends one script with no secret in it, and reports the job as dispatched", async () => {
+  await withPlugin(async ({ call, komari, storage }) => {
+    const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10090 } });
+    assert.equal(r.status, 202, r.raw);
+    assert.equal(r.json.job.state, "dispatched");
+    assert.equal(r.json.job.kind, "install");
+    assert.equal(r.json.job.url, "https://203.0.113.20:10090");
+    assert.deepEqual(komari.execParams.clients, [MACHINE]);
+    const command = komari.execParams.command;
+    assert.deepEqual(commandArgs(command), ["install", "10090", "0"]);
+    assert.match(command, /^f=\$\(mktemp\)/);
+    const script = decodeScript(command);
+    assert.match(script, /--role agent --port "\$PORT" -y/);
+    assert.match(script, /WAFPLUGIN_INFO=/);
+    assert.equal(/--agent-token/.test(command + script), false, "the token is generated by the agent, never passed in");
+    for (const reply of [r.raw, (await call("GET", "/admin/jobs")).raw]) assert.equal(/token/i.test(reply), false);
+    assert.equal(/"token"/.test(fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8")), false, "no node and no token yet");
+  });
+});
+
+test("install: refuses bad input before any remote command", async () => {
+  await withPlugin(async ({ call, komari }) => {
+    const cases = [
+      [{ machineUuid: "nope" }, 400, "invalid_machine"],
+      [{ machineUuid: MACHINE, port: 80 }, 400, "invalid_port"],
+      [{ machineUuid: MACHINE, port: 70000 }, 400, "invalid_port"],
+      [{ machineUuid: MACHINE, port: "abc" }, 400, "invalid_port"],
+      [{ machineUuid: MACHINE, host: "bad host!" }, 400, "invalid_host"],
+      [{ machineUuid: MACHINE, host: "a;rm -rf /" }, 400, "invalid_host"],
+      [{ machineUuid: MACHINE, twoFactorCode: "12ab" }, 400, "invalid_2fa"],
+      [{ machineUuid: "323e4567-e89b-42d3-a456-426614174000" }, 404, "machine_not_found"],
+      [{ machineUuid: OFFLINE }, 409, "machine_offline"],
+    ];
+    for (const [body, status, code] of cases) {
+      const r = await call("POST", "/admin/install", { body });
+      assert.equal(r.status, status, JSON.stringify(body) + r.raw);
+      assert.equal(r.json.code, code, JSON.stringify(body));
+    }
+    assert.equal(komari.execParams, null, "nothing was sent to a machine");
+  });
+});
+
+test("install: private addresses are allowed, an override beats the machine address, IPv6 is bracketed, 2FA is forwarded, and one job per machine", async () => {
+  await withPlugin(async ({ call, komari }) => {
+    let r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE, host: "192.168.1.30", twoFactorCode: "123456" } });
+    assert.equal(r.status, 202);
+    assert.equal(r.json.job.url, "https://192.168.1.30:10087");
+    assert.equal(komari.execParams["2fa_code"], "123456");
+    const again = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+    assert.equal(again.status, 409);
+    assert.equal(again.json.code, "job_active");
+  });
+  await withPlugin(async ({ call, komari }) => {
+    komari.clients[0] = { uuid: MACHINE, name: "v6", ipv4: "", ipv6: "2001:db8::5" };
+    assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).json.job.url, "https://[2001:db8::5]:10087");
+  });
+  await withPlugin(async ({ call, komari }) => {
+    komari.clients[0] = { uuid: MACHINE, name: "none", ipv4: "", ipv6: "" };
+    assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).json.code, "no_address");
+  });
+});
+
+test("install: Komari refusals and missing task ids become clear job states, and a failed job does not block a retry", async () => {
+  for (const [code, expected, text] of [["-32040", "failed", /重新认证/], ["-32041", "failed", /权限不足/], ["-32000", "needs_reconcile", /未确认/]]) {
+    await withPlugin(async ({ call, komari }) => {
+      komari.execError = Object.assign(new Error("x"), { code });
+      const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+      assert.equal(r.json.job.state, expected, code);
+      assert.match(r.json.job.message, text);
+      komari.execError = null;
+      assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).status, 202, "retry is allowed");
+    });
+  }
+  await withPlugin(async ({ call, komari }) => {
+    komari.execReply = {};
+    const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+    assert.equal(r.json.job.state, "needs_reconcile");
+    assert.match(r.json.job.message, /任务编号/);
+  });
+});
+
+test("install: a successful task adds an HTTPS node with a pinned certificate and the token the agent generated", async () => {
+  await withPlugin(async ({ call, komari, poll, agent, storage }) => {
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10091 } });
+    komari.taskResult = null;
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "running", "no exit code yet: still waiting");
+    komari.taskResult = { output: "installing...", exit_code: undefined };
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "running");
+    komari.taskResult = [{ stdout: "[waf-plugin] 完成：HTTPS 已启用\n" + infoLine({ port: 10091, version: "abc1234" }), exit_code: 0 }];
+    agent.calls.length = 0;
+    await poll();
+    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
+    assert.equal(job.state, "succeeded", job.message);
+    const node = (await call("GET", "/admin/nodes")).json.nodes[0];
+    assert.equal(node.url, "https://203.0.113.20:10091");
+    assert.equal(node.name, "hk-1");
+    assert.equal(node.secure, true);
+    assert.equal(node.fingerprint, FP);
+    assert.equal(node.version, "abc1234");
+    assert.equal(node.machineUuid, MACHINE);
+    const probe = agent.calls.find((c) => c.path === "/agent/health");
+    assert.ok(probe, "the new node is probed over its pinned certificate");
+    assert.equal(probe.node.fingerprint, FP);
+    await poll();
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 1, "polling again does not add it twice");
+    const disk = fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8");
+    assert.equal(disk.includes(TOKEN), false, "token is encrypted at rest");
+    assert.match(disk, /A256GCM/);
+    for (const reply of [(await call("GET", "/admin/nodes")).raw, (await call("GET", "/admin/jobs")).raw]) assert.equal(reply.includes(TOKEN), false);
     assert.equal(fs.statSync(path.join(storage, "waf", "nodes.json")).mode & 0o077, 0, "state file is private");
     assert.equal(fs.statSync(path.join(storage, "waf", "master.key")).mode & 0o077, 0, "master key is private");
   });
 });
 
-test("node input is validated", async () => {
-  await withPlugin(async ({ addNode }) => {
-    for (const url of ["", "ftp://203.0.113.10", "http://user:pw@203.0.113.10", "203.0.113.10:10087", "http://a b", "javascript:alert(1)"]) {
-      const res = await addNode({ url });
-      assert.equal(res.status, 422, JSON.stringify(url) + res.raw);
-      assert.equal(res.json.code, "invalid_url");
-    }
-    assert.equal((await addNode({ token: "" })).json.code, "invalid_token");
-    assert.equal((await addNode({ token: "has space" })).json.code, "invalid_token");
-    const quoted = await addNode({ token: '"quoted-token"' });
-    assert.equal(quoted.status, 201, "surrounding quotes are stripped like cf-monitor does");
+test("install: reinstalling a machine updates its node instead of duplicating it", async () => {
+  await withPlugin(async ({ call, komari, poll, installNode }) => {
+    const first = await installNode({ info: { version: "aaaaaaa" } });
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10087 } });
+    komari.taskResult = { exit_code: 0, stdout: infoLine({ version: "bbbbbbb", fingerprint: FP }) };
+    await poll();
+    const nodes = (await call("GET", "/admin/nodes")).json.nodes;
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].id, first.id);
+    assert.equal(nodes[0].version, "bbbbbbb");
   });
 });
 
-test("probe reports online, bad token, and offline, and sends the bearer token", async () => {
-  await withPlugin(async ({ call, addNode, agent }) => {
-    await addNode();
-    assert.equal(agent.calls[0].url, "http://203.0.113.10:10087/agent/health");
-    assert.equal(agent.calls[0].headers.authorization, "Bearer secret-token-1");
-    assert.equal(agent.calls[0].redirect, "manual");
+test("install: a failed task reports the tail of the output without leaking a token, and adds no node", async () => {
+  await withPlugin(async ({ call, komari, poll }) => {
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+    komari.taskResult = { output: "line1\n[waf-plugin] 错误: 未检测到 1Panel，请先安装官方 1Panel\n" + infoLine() + "\n{\"token\":\"" + TOKEN + "\"}\n", exit_code: 1 };
+    await poll();
+    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
+    assert.equal(job.state, "failed");
+    assert.match(job.message, /退出码 1/);
+    assert.match(job.message, /未检测到 1Panel/);
+    assert.equal(job.message.includes(TOKEN), false);
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 0);
+    assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).status, 202, "retry is allowed");
+  });
+});
+
+test("install: a finished command without usable agent info is marked for reconcile and can be retried", async () => {
+  const bad = [
+    ["no info line", "all done"],
+    ["bad json", "WAFPLUGIN_INFO={nope}"],
+    ["short token", infoLine({ token: "short" })],
+    ["bad fingerprint", infoLine({ fingerprint: "zz:11" })],
+    ["bad port", infoLine({ port: 80 })],
+  ];
+  for (const [name, stdout] of bad) {
+    await withPlugin(async ({ call, komari, poll }) => {
+      await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+      komari.taskResult = { stdout, exit_code: 0 };
+      await poll();
+      const job = (await call("GET", "/admin/jobs")).json.jobs[0];
+      assert.equal(job.state, "needs_reconcile", name);
+      assert.match(job.message, /重试安装是安全的/, name);
+      assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 0, name);
+      assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).status, 202, "retry is allowed: " + name);
+    });
+  }
+});
+
+test("install: polling errors, permission refusals and the 30 minute timeout are handled", async () => {
+  await withPlugin(async ({ call, komari, poll }) => {
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+    komari.taskError = Object.assign(new Error("x"), { code: "-32000" });
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "dispatched", "a transient poll error keeps waiting");
+    komari.taskError = Object.assign(new Error("x"), { code: "-32041" });
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "needs_reconcile");
+  });
+  await withPlugin(async ({ call, poll, storage }) => {
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+    const file = path.join(storage, "waf", "nodes.json");
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    state.jobs[0].createdAt = new Date(Date.now() - 31 * 60 * 1000).toISOString();
+    fs.writeFileSync(file, JSON.stringify(state));
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "timed_out");
+  });
+});
+
+test("upgrade: reruns the installer on the node's machine and port, keeps the certificate, and records the new version", async () => {
+  await withPlugin(async ({ call, komari, poll, installNode }) => {
+    const node = await installNode({ info: { port: 10095, version: "aaaaaaa" } });
+    komari.execCalls.length = 0;
+    const r = await call("POST", "/admin/upgrade", { body: { nodeId: node.id, twoFactorCode: "654321" } });
+    assert.equal(r.status, 202, r.raw);
+    assert.equal(r.json.job.kind, "upgrade");
+    assert.deepEqual(komari.execParams.clients, [MACHINE]);
+    assert.deepEqual(commandArgs(komari.execParams.command), ["upgrade", "10095", "0"]);
+    assert.equal(komari.execParams["2fa_code"], "654321");
+    komari.taskResult = { stdout: infoLine({ port: 10095, version: "bbbbbbb" }), exit_code: 0 };
+    await poll();
+    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
+    assert.equal(job.state, "succeeded", job.message);
+    assert.match(job.message, /已升级到 bbbbbbb/);
+    assert.doesNotMatch(job.message, /证书已更换/);
+    const nodes = (await call("GET", "/admin/nodes")).json.nodes;
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].version, "bbbbbbb");
+    assert.equal(nodes[0].name, "hk-1", "an upgrade never renames the node");
+  });
+});
+
+test("upgrade: a changed certificate is accepted only from the Komari channel and is called out", async () => {
+  await withPlugin(async ({ call, komari, poll, installNode }) => {
+    const node = await installNode();
+    await call("POST", "/admin/upgrade", { body: { nodeId: node.id } });
+    komari.taskResult = { stdout: infoLine({ fingerprint: FP2 }), exit_code: 0 };
+    await poll();
+    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
+    assert.equal(job.state, "succeeded");
+    assert.match(job.message, /证书已更换/);
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes[0].fingerprint, FP2);
+  });
+});
+
+test("upgrade and uninstall: need an installed node, a known machine, and an online machine", async () => {
+  await withPlugin(async ({ call, installNode, komari }) => {
+    for (const action of ["upgrade", "uninstall"]) {
+      assert.equal((await call("POST", "/admin/" + action, { body: { nodeId: "missing" } })).json.code, "node_not_found");
+      assert.equal((await call("POST", "/admin/" + action, { body: { nodeId: "x", twoFactorCode: "abc" } })).status, 404);
+    }
+    const node = await installNode();
+    komari.clients[0] = { ...komari.clients[0], online: false };
+    komari.execParams = null;
+    for (const action of ["upgrade", "uninstall"]) {
+      const r = await call("POST", "/admin/" + action, { body: { nodeId: node.id } });
+      assert.equal(r.status, 409);
+      assert.equal(r.json.code, "machine_offline");
+    }
+    assert.equal(komari.execParams, null);
+    komari.clients[0] = { ...komari.clients[0], online: true };
+    const dup = await call("POST", "/admin/upgrade", { body: { nodeId: node.id } });
+    assert.equal(dup.status, 202);
+    assert.equal((await call("POST", "/admin/uninstall", { body: { nodeId: node.id } })).json.code, "job_active", "one job per machine");
+  });
+  await withPlugin(async ({ call, storage }) => {
+    // a legacy record that was not installed through a Komari machine cannot be changed remotely
+    fs.mkdirSync(path.join(storage, "waf"), { recursive: true });
+    fs.writeFileSync(path.join(storage, "waf", "nodes.json"), JSON.stringify({ version: 1, jobs: [], nodes: [{ id: "n_legacy", name: "old", url: "http://198.51.100.7:10087", token: { alg: "A256GCM", iv: "00", tag: "00", data: "00" }, createdAt: "2026-01-01T00:00:00Z" }] }));
+    for (const action of ["upgrade", "uninstall"]) assert.equal((await call("POST", "/admin/" + action, { body: { nodeId: "n_legacy" } })).json.code, "no_machine");
+  });
+});
+
+test("uninstall: sends the uninstall action with the autoban choice, removes the node only after confirmation", async () => {
+  await withPlugin(async ({ call, komari, poll, installNode }) => {
+    const node = await installNode({ info: { port: 10096 } });
+    let r = await call("POST", "/admin/uninstall", { body: { nodeId: node.id, removeAutoban: true } });
+    assert.equal(r.status, 202, r.raw);
+    assert.deepEqual(commandArgs(komari.execParams.command), ["uninstall", "10096", "1"]);
+    komari.taskResult = { stdout: "[waf-plugin] 已卸载\nWAFPLUGIN_UNINSTALLED=1", exit_code: 0 };
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "succeeded");
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 0, "the node record is gone");
+    assert.equal((await call("GET", "/admin/machines")).json.machines[0].nodeId, "");
+  });
+  await withPlugin(async ({ call, komari, poll, installNode }) => {
+    const node = await installNode();
+    await call("POST", "/admin/uninstall", { body: { nodeId: node.id } });
+    assert.deepEqual(commandArgs(komari.execParams.command).slice(2), ["0"], "autoban files are kept unless asked");
+    komari.taskResult = { stdout: "done without the marker", exit_code: 0 };
+    await poll();
+    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
+    assert.equal(job.state, "needs_reconcile");
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 1, "no confirmation, the node stays");
+  });
+  await withPlugin(async ({ call, komari, poll, installNode }) => {
+    const node = await installNode();
+    await call("POST", "/admin/uninstall", { body: { nodeId: node.id } });
+    komari.taskResult = { stdout: "[waf-plugin] 错误: 无法删除", exit_code: 1 };
+    await poll();
+    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "failed");
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 1, "a failed uninstall keeps the node");
+  });
+});
+
+test("probe reports online, bad token, pinned-certificate failure and offline", async () => {
+  await withPlugin(async ({ call, agent, installNode }) => {
+    await installNode();
+    const state = async () => (await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes[0];
+    agent.reply = () => ({ status: 200, body: { ok: true } });
+    assert.equal((await state()).status, "online");
     agent.reply = () => ({ status: 401, body: { error: true, message: "Agent Token 无效" } });
-    assert.equal((await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes[0].status, "auth");
+    assert.equal((await state()).status, "auth");
+    agent.reply = () => ({ throw: Object.assign(new Error("证书指纹与安装时记录的不一致，已拒绝连接"), { code: "fingerprint_mismatch" }) });
+    const cert = await state();
+    assert.equal(cert.status, "cert");
+    assert.match(cert.message, /指纹/);
     agent.reply = () => ({ throw: new Error("connect ECONNREFUSED") });
-    const offline = (await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes[0];
+    const offline = await state();
     assert.equal(offline.status, "offline");
     assert.match(offline.message, /ECONNREFUSED/);
-    const abort = new Error("aborted"); abort.name = "AbortError";
-    agent.reply = () => ({ throw: abort });
-    assert.equal((await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes[0].message, "连接超时");
-    const cached = (await call("GET", "/admin/nodes")).json.nodes[0];
-    assert.equal(cached.status, "offline", "a plain list does not re-probe");
+    agent.reply = () => ({ throw: Object.assign(new Error("aborted"), { name: "AbortError" }) });
+    assert.equal((await state()).message, "连接超时");
+    assert.equal((await call("GET", "/admin/nodes")).json.nodes[0].status, "offline", "a plain list does not re-probe");
   });
 });
 
-test("forwarding maps to the same /agent/api paths cf-monitor uses and keeps the query", async () => {
-  await withPlugin(async ({ call, addNode, agent }) => {
-    const id = (await addNode()).json.node.id;
+test("forwarding maps to the same /agent/api paths cf-monitor uses and keeps the query and body", async () => {
+  await withPlugin(async ({ call, agent, installNode }) => {
+    const id = (await installNode()).id;
     agent.calls.length = 0;
     agent.reply = () => ({ status: 200, body: { total: 3, data: [] } });
     const logs = await call("GET", "/admin/agent", { query: { node: id, action: "logs", page: "2", limit: "20", search: "1.2.3.4 a&b" } });
     assert.equal(logs.status, 200);
     assert.deepEqual(logs.json, { total: 3, data: [] });
-    assert.equal(agent.calls[0].url, "http://203.0.113.10:10087/agent/api/logs?page=2&limit=20&search=1.2.3.4%20a%26b");
-    assert.equal(agent.calls[0].headers.authorization, "Bearer secret-token-1");
+    assert.equal(agent.calls[0].path, "/agent/api/logs?page=2&limit=20&search=1.2.3.4%20a%26b");
+    assert.equal(agent.calls[0].method, "GET");
     const ban = await call("POST", "/admin/agent", { body: { node: id, action: "blacklist_add", body: { ip: "9.9.9.9", type: "black" } } });
     assert.equal(ban.status, 200);
     assert.equal(agent.calls[1].method, "POST");
-    assert.equal(agent.calls[1].url, "http://203.0.113.10:10087/agent/api/blacklist_add");
+    assert.equal(agent.calls[1].path, "/agent/api/blacklist_add");
     assert.deepEqual(agent.calls[1].body, { ip: "9.9.9.9", type: "black" });
     const jail = await call("GET", "/admin/agent", { query: { node: id, action: "autoban_jails/waf-panel-autoban/status" } });
     assert.equal(jail.status, 200);
-    assert.equal(agent.calls[2].url, "http://203.0.113.10:10087/agent/api/autoban_jails/waf-panel-autoban/status");
+    assert.equal(agent.calls[2].path, "/agent/api/autoban_jails/waf-panel-autoban/status");
   });
 });
 
-test("every action the original console page used is allowed, and nothing else is", async () => {
+test("every action the console page uses is allowed, and nothing else is", () => {
   const { GET_ACTIONS, POST_ACTIONS } = require("../waf/actions");
   const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
   const used = new Set([...page.matchAll(/api\(\s*['"`]([a-z_0-9]+)['"`]\s*(,\s*\{([^}]*)\})?/g)].map((m) => [m[1], /method:'POST'/.test(m[3] || "")]).map(([n, post]) => n + ":" + (post ? "POST" : "GET")));
+  assert.ok(used.size > 20);
   for (const entry of used) {
     const [name, method] = entry.split(":");
     if (name === "nodes") continue;
@@ -167,50 +462,45 @@ test("every action the original console page used is allowed, and nothing else i
 });
 
 test("unsupported or hostile requests are rejected before any network call", async () => {
-  await withPlugin(async ({ call, addNode, agent }) => {
-    const id = (await addNode()).json.node.id;
+  await withPlugin(async ({ call, agent, installNode }) => {
+    const id = (await installNode()).id;
     agent.calls.length = 0;
     const cases = [
-      ["GET", { node: id, action: "../../etc/passwd" }],
-      ["GET", { node: id, action: "password" }],
-      ["GET", { node: id, action: "autoban_jails/../x/status" }],
-      ["GET", { node: id, action: "autoban_jails/a b/status" }],
-      ["GET", { node: id, action: "unblock" }],
-      ["GET", { node: id, action: "logs", "bad name": "1" }],
-      ["GET", { node: id, action: "logs", search: "x".repeat(5000) }],
-      ["GET", { node: "missing", action: "logs" }],
+      { node: id, action: "../../etc/passwd" }, { node: id, action: "password" }, { node: id, action: "autoban_jails/../x/status" },
+      { node: id, action: "autoban_jails/a b/status" }, { node: id, action: "unblock" }, { node: id, action: "logs", "bad name": "1" },
+      { node: id, action: "logs", search: "x".repeat(5000) }, { node: "missing", action: "logs" },
     ];
-    for (const [method, query] of cases) {
-      const res = await call(method, "/admin/agent", { query });
-      assert.ok(res.status === 400 || res.status === 404, JSON.stringify(query) + " -> " + res.status);
+    for (const query of cases) {
+      const res = await call("GET", "/admin/agent", { query });
+      assert.ok(res.status === 400 || res.status === 404, JSON.stringify(query).slice(0, 80) + " -> " + res.status);
     }
-    const post = await call("POST", "/admin/agent", { body: { node: id, action: "logs", body: {} } });
-    assert.equal(post.status, 400, "GET-only action cannot be POSTed");
-    const badBody = await call("POST", "/admin/agent", { body: { node: id, action: "unblock", body: [1] } });
-    assert.equal(badBody.status, 400);
+    assert.equal((await call("POST", "/admin/agent", { body: { node: id, action: "logs", body: {} } })).status, 400, "GET-only action cannot be POSTed");
+    assert.equal((await call("POST", "/admin/agent", { body: { node: id, action: "unblock", body: [1] } })).status, 400);
     assert.equal(agent.calls.length, 0, "nothing reached the agent");
   });
 });
 
-test("agent auth failures, redirects and outages map to clear errors and update the node status", async () => {
-  await withPlugin(async ({ call, addNode, agent }) => {
-    const id = (await addNode()).json.node.id;
+test("agent auth failures, redirects, outages and certificate mismatches map to clear errors and update the node status", async () => {
+  await withPlugin(async ({ call, agent, installNode }) => {
+    const id = (await installNode()).id;
+    const get = () => call("GET", "/admin/agent", { query: { node: id, action: "dashboard" } });
+    const status = async () => (await call("GET", "/admin/nodes")).json.nodes[0].status;
     agent.reply = () => ({ status: 401, body: { error: true, message: "Agent Token 无效" } });
-    const auth = await call("GET", "/admin/agent", { query: { node: id, action: "dashboard" } });
-    assert.equal(auth.status, 502);
-    assert.equal(auth.json.code, "agent_auth");
-    assert.equal((await call("GET", "/admin/nodes")).json.nodes[0].status, "auth");
-    agent.reply = () => ({ status: 302, body: "" });
-    const redirect = await call("GET", "/admin/agent", { query: { node: id, action: "dashboard" } });
-    assert.equal(redirect.json.code, "agent_redirect");
+    let r = await get();
+    assert.equal(r.status, 502); assert.equal(r.json.code, "agent_auth"); assert.equal(await status(), "auth");
+    agent.reply = () => ({ status: 302, text: "", body: "" });
+    assert.equal((await get()).json.code, "agent_redirect");
+    agent.reply = () => ({ throw: Object.assign(new Error("证书指纹与安装时记录的不一致"), { code: "fingerprint_mismatch" }) });
+    r = await get();
+    assert.equal(r.status, 502); assert.equal(r.json.code, "agent_certificate"); assert.equal(await status(), "cert");
     agent.reply = () => ({ throw: new Error("socket hang up") });
-    const down = await call("GET", "/admin/agent", { query: { node: id, action: "dashboard" } });
-    assert.equal(down.status, 502);
-    assert.equal(down.json.code, "agent_unreachable");
-    assert.equal((await call("GET", "/admin/nodes")).json.nodes[0].status, "offline");
+    r = await get();
+    assert.equal(r.json.code, "agent_unreachable"); assert.equal(await status(), "offline");
+    agent.reply = () => ({ throw: Object.assign(new Error("无法解密已保存的 Agent Token"), { code: "token_decrypt_failed" }) });
+    r = await get();
+    assert.equal(r.json.code, "agent_auth"); assert.equal(await status(), "auth");
     agent.reply = () => ({ status: 200, body: "<html>not json</html>" });
-    const html = await call("GET", "/admin/agent", { query: { node: id, action: "dashboard" } });
-    assert.equal(html.json.error, true);
+    assert.equal((await get()).json.error, true);
     agent.reply = () => ({ status: 500, body: { error: true, message: "boom" } });
     const err = await call("POST", "/admin/agent", { body: { node: id, action: "reload", body: {} } });
     assert.equal(err.status, 500);
@@ -218,37 +508,39 @@ test("agent auth failures, redirects and outages map to clear errors and update 
   });
 });
 
-test("deleting a node forgets it, and a damaged state file is never overwritten", async () => {
-  await withPlugin(async ({ call, addNode, storage }) => {
-    const id = (await addNode()).json.node.id;
-    assert.equal((await call("POST", "/admin/nodes/delete", { body: { id: "nope" } })).status, 404);
-    assert.equal((await call("POST", "/admin/nodes/delete", { body: { id } })).status, 200);
+test("forgetting a node only drops the record, and a damaged state file is never overwritten", async () => {
+  await withPlugin(async ({ call, komari, installNode, storage }) => {
+    const id = (await installNode()).id;
+    komari.execParams = null;
+    assert.equal((await call("POST", "/admin/nodes/forget", { body: { id: "nope" } })).status, 404);
+    assert.equal((await call("POST", "/admin/nodes/forget", { body: { id } })).status, 200);
+    assert.equal(komari.execParams, null, "forgetting never talks to the machine");
     assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 0);
-    await addNode();
     const file = path.join(storage, "waf", "nodes.json");
     fs.writeFileSync(file, "{not json");
     const broken = await call("GET", "/admin/nodes");
     assert.equal(broken.status, 500);
     assert.equal(broken.json.code, "state_unreadable");
-    const add = await addNode();
-    assert.equal(add.status, 500);
+    assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).status, 500);
     assert.equal(fs.readFileSync(file, "utf8"), "{not json", "the damaged file is left for the operator");
   });
 });
 
-test("the page talks only to the plugin API and has no leftover console-only pieces", () => {
-  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
-  for (const gone of ["/login", "need_login", "submitPassword", "/static/", "'local'", "api/password"]) assert.equal(page.includes(gone), false, gone);
-  assert.match(page, /\/api\/waf\/admin/);
-  assert.match(page, /\.\/leaflet\.js/);
-  assert.equal(/localhost|127\.0\.0\.1/.test(page), false);
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../komari-plugin.json"), "utf8"));
-  assert.equal(manifest.permissions.allowSystemRPC, true, "installing agents needs Komari machine list and remote exec");
-  assert.equal(manifest.pages[0].visibility, "admin");
+test("the latest waf-panel version is read from GitHub and cached", async () => {
+  await withPlugin(async ({ call }) => {
+    let hits = 0;
+    global.fetch = async (url) => { hits += 1; assert.equal(String(url), "https://api.github.com/repos/chrimast/waf-panel/commits/main"); return { ok: true, status: 200, async json() { return { sha: "0123456789abcdef0123456789abcdef01234567" }; } }; };
+    assert.equal((await call("GET", "/admin/agent-latest")).json.latest, "0123456");
+    assert.equal((await call("GET", "/admin/agent-latest")).json.latest, "0123456");
+    assert.equal(hits, 1, "cached for ten minutes");
+    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "0123456");
+    assert.equal(hits, 2);
+    global.fetch = async () => ({ ok: false, status: 403, async json() { return {}; } });
+    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "0123456", "a failed refresh keeps the last known value");
+  });
 });
 
 test("online update: check, download and verify, and every refusal path", async () => {
-  const crypto = require("node:crypto");
   const current = require("../komari-plugin.json").version;
   const next = current.replace(/\d+$/, (n) => String(Number(n) + 1));
   const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("plugin-bytes")]);
@@ -261,262 +553,52 @@ test("online update: check, download and verify, and every refusal path", async 
       async arrayBuffer() { return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength); }, headers: { get: () => null } });
     const serve = (map) => { global.fetch = async (url) => { const hit = map[String(url)]; if (!hit) throw new Error("unexpected " + url); return hit(); }; };
     const API = "https://api.github.com/repos/chrimast/komari-plugin-waf/releases/latest";
-    const get = async (suffix, query) => {
-      const r = await call("GET", suffix, { query });
-      return r;
-    };
     serve({ [API]: () => answer(200, release()) });
-    let r = await get("/admin/update/check");
-    assert.equal(r.status, 200); assert.equal(r.json.updateAvailable, true); assert.equal(r.json.latestVersion, next); assert.equal(r.json.currentVersion, current);
+    let r = await call("GET", "/admin/update/check");
+    assert.equal(r.json.updateAvailable, true); assert.equal(r.json.latestVersion, next); assert.equal(r.json.currentVersion, current);
     serve({ [API]: () => answer(200, release({ tag_name: "v" + current })) });
-    assert.equal((await get("/admin/update/check")).json.updateAvailable, false);
+    assert.equal((await call("GET", "/admin/update/check")).json.updateAvailable, false);
     serve({ [API]: () => answer(404, {}) });
-    r = await get("/admin/update/check");
-    assert.equal(r.status, 200); assert.equal(r.json.noRelease, true);
+    assert.equal((await call("GET", "/admin/update/check")).json.noRelease, true);
     serve({ [API]: () => answer(500, {}) });
-    assert.equal((await get("/admin/update/check")).json.code, "update_check_failed");
+    assert.equal((await call("GET", "/admin/update/check")).json.code, "update_check_failed");
     serve({ [API]: () => answer(200, release({ tag_name: "latest" })) });
-    assert.equal((await get("/admin/update/check")).json.code, "update_check_failed");
-    // download path
+    assert.equal((await call("GET", "/admin/update/check")).json.code, "update_check_failed");
     const files = { [API]: () => answer(200, release()), [base + "waf-panel.zip.sha256"]: () => answer(200, sha + "  waf-panel.zip\n"), [base + "waf-panel.zip"]: () => answer(200, zip) };
-    for (const [version, code] of [["", "invalid_update_version"], ["1.0", "invalid_update_version"], [current, "invalid_update_version"], ["0.0.1", "invalid_update_version"], ["../x", "invalid_update_version"]]) {
-      serve(files);
-      assert.equal((await get("/admin/update-package", { version })).json.code, code, version);
-    }
-    serve({ ...files, [API]: () => answer(200, release({ tag_name: "v99.0.0" })) });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_version_changed");
-    serve({ ...files, [API]: () => answer(200, release({ prerelease: true })) });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_version_changed");
-    serve({ ...files, [API]: () => answer(200, release({ assets: [] })) });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_package_invalid");
-    serve({ ...files, [API]: () => answer(200, release({ assets: [{ name: "waf-panel.zip", state: "uploaded", size: 99 * 1024 * 1024 }, { name: "waf-panel.zip.sha256", state: "uploaded", size: 80 }] })) });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_package_invalid");
-    serve({ ...files, [base + "waf-panel.zip.sha256"]: () => answer(200, "not a checksum") });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_checksum_invalid");
-    serve({ ...files, [base + "waf-panel.zip.sha256"]: () => answer(200, "0".repeat(64) + "  waf-panel.zip\n") });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_checksum_mismatch");
-    serve({ ...files, [base + "waf-panel.zip"]: () => answer(200, Buffer.from("not a zip at all!")) });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_package_invalid");
-    serve({ ...files, [base + "waf-panel.zip"]: () => { throw new Error("network down"); } });
-    assert.equal((await get("/admin/update-package", { version: next })).json.code, "update_download_failed");
-    // happy path streams exactly the verified bytes
+    for (const version of ["", "1.0", current, "0.0.1", "../x"]) { serve(files); assert.equal((await call("GET", "/admin/update-package", { query: { version } })).json.code, "invalid_update_version", version); }
+    const refuse = async (map, code) => { serve(map); assert.equal((await call("GET", "/admin/update-package", { query: { version: next } })).json.code, code); };
+    await refuse({ ...files, [API]: () => answer(200, release({ tag_name: "v99.0.0" })) }, "update_version_changed");
+    await refuse({ ...files, [API]: () => answer(200, release({ prerelease: true })) }, "update_version_changed");
+    await refuse({ ...files, [API]: () => answer(200, release({ assets: [] })) }, "update_package_invalid");
+    await refuse({ ...files, [API]: () => answer(200, release({ assets: [{ name: "waf-panel.zip", state: "uploaded", size: 99 * 1024 * 1024 }, { name: "waf-panel.zip.sha256", state: "uploaded", size: 80 }] })) }, "update_package_invalid");
+    await refuse({ ...files, [base + "waf-panel.zip.sha256"]: () => answer(200, "not a checksum") }, "update_checksum_invalid");
+    await refuse({ ...files, [base + "waf-panel.zip.sha256"]: () => answer(200, "0".repeat(64) + "  waf-panel.zip\n") }, "update_checksum_mismatch");
+    await refuse({ ...files, [base + "waf-panel.zip"]: () => answer(200, Buffer.from("not a zip at all!")) }, "update_package_invalid");
+    await refuse({ ...files, [base + "waf-panel.zip"]: () => { throw new Error("network down"); } }, "update_download_failed");
     serve(files);
-    const sent = { statusCode: 0, chunks: [], headers: {}, ended: false, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, write(c) { this.chunks.push(Buffer.from(c)); }, end() { this.ended = true; } };
+    const sent = response();
     await routes.get("GET /api/waf/admin/update-package")({ ...admin, headers, query: { version: next } }, sent);
     assert.equal(sent.statusCode, 200);
     assert.equal(sent.headers["content-type"], "application/zip");
-    assert.ok(sent.ended);
     assert.deepEqual(Buffer.concat(sent.chunks), zip);
   });
 });
 
-test("update routes are admin-only", async () => {
-  await withPlugin(async ({ call, routes }) => {
-    for (const suffix of ["/admin/update/check", "/admin/update-package"]) {
-      assert.ok(routes.has("GET /api/waf" + suffix));
-      assert.equal((await call("GET", suffix, { as: { context: {} } })).status, 401);
-      assert.equal((await call("GET", suffix, { as: { context: { principal: { roles: ["user"] } }, headers: {} } })).status, 403);
-    }
-  });
-});
-
-const MACHINE = "123e4567-e89b-42d3-a456-426614174000";
-const withMachine = (fn) => withPlugin(async (ctx) => {
-  ctx.komari.clients = [{ uuid: MACHINE, name: "hk-1", ipv4: "203.0.113.20", ipv6: "", os: "linux" }, { uuid: "223e4567-e89b-42d3-a456-426614174000", name: "off", ipv4: "203.0.113.21", online: false }];
-  await fn(ctx);
-});
-
-test("install: lists Komari machines with their online state", async () => {
-  await withMachine(async ({ call }) => {
-    const r = await call("GET", "/admin/machines");
-    assert.equal(r.status, 200);
-    assert.deepEqual(r.json.machines.map((m) => [m.name, m.online, m.ipv4]), [["hk-1", true, "203.0.113.20"], ["off", false, "203.0.113.21"]]);
-    assert.equal((await call("GET", "/admin/machines", { as: { context: {} } })).status, 401);
-  });
-});
-
-test("install: dispatches the official agent installer with a fresh token and keeps the token out of every API reply", async () => {
-  await withMachine(async ({ call, komari, storage }) => {
-    const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10090 } });
-    assert.equal(r.status, 202, r.raw);
-    assert.equal(r.json.job.state, "dispatched");
-    assert.equal(r.json.job.url, "http://203.0.113.20:10090");
-    const command = komari.execParams.command;
-    assert.deepEqual(komari.execParams.clients, [MACHINE]);
-    const token = /--agent-token ([0-9a-f]{64}) /.exec(command);
-    assert.ok(token, command);
-    assert.match(command, /curl -fsSL https:\/\/raw\.githubusercontent\.com\/chrimast\/waf-panel\/main\/install\.sh \| bash -s -- --role agent --port 10090 --agent-token [0-9a-f]{64} -y/);
-    assert.match(command, /^bash -o pipefail -c "/);
-    for (const reply of [r.raw, (await call("GET", "/admin/jobs")).raw, (await call("GET", "/admin/nodes")).raw]) assert.equal(reply.includes(token[1]), false, "token must not be returned");
-    assert.equal(fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8").includes(token[1]), false, "token must not be on disk in clear text");
-  });
-});
-
-test("install: refuses bad input before any remote command", async () => {
-  await withMachine(async ({ call, komari }) => {
-    const cases = [
-      [{ machineUuid: "nope" }, 400, "invalid_machine"],
-      [{ machineUuid: MACHINE, port: 80 }, 400, "invalid_port"],
-      [{ machineUuid: MACHINE, port: 70000 }, 400, "invalid_port"],
-      [{ machineUuid: MACHINE, port: "abc" }, 400, "invalid_port"],
-      [{ machineUuid: MACHINE, host: "bad host!" }, 400, "invalid_host"],
-      [{ machineUuid: MACHINE, host: "a;rm -rf /" }, 400, "invalid_host"],
-      [{ machineUuid: MACHINE, twoFactorCode: "12ab" }, 400, "invalid_2fa"],
-      [{ machineUuid: "323e4567-e89b-42d3-a456-426614174000" }, 404, "machine_not_found"],
-      [{ machineUuid: "223e4567-e89b-42d3-a456-426614174000" }, 409, "machine_offline"],
-    ];
-    for (const [body, status, code] of cases) {
-      const r = await call("POST", "/admin/install", { body });
-      assert.equal(r.status, status, JSON.stringify(body) + r.raw);
-      assert.equal(r.json.code, code, JSON.stringify(body));
-    }
-    assert.equal(komari.execParams, null, "nothing was sent to a machine");
-    const cross = await call("POST", "/admin/install", { body: { machineUuid: MACHINE }, hdrs: { host: "monitor.example", origin: "https://evil.example", "content-type": "application/json" } });
-    assert.equal(cross.status, 403);
-    assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE }, as: { context: {} } })).status, 401);
-  });
-});
-
-test("install: uses the address override, IPv6 brackets, 2FA code, and blocks a second job on the same machine", async () => {
-  await withMachine(async ({ call, komari }) => {
-    let r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE, host: "waf.example.com", twoFactorCode: "123456" } });
-    assert.equal(r.status, 202);
-    assert.equal(r.json.job.url, "http://waf.example.com:10087");
-    assert.equal(komari.execParams["2fa_code"], "123456");
-    const again = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    assert.equal(again.status, 409);
-    assert.equal(again.json.code, "job_active");
-  });
-  await withMachine(async ({ call, komari }) => {
-    komari.clients[0] = { uuid: MACHINE, name: "v6", ipv4: "", ipv6: "2001:db8::5" };
-    const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    assert.equal(r.json.job.url, "http://[2001:db8::5]:10087");
-  });
-  await withMachine(async ({ call, komari }) => {
-    komari.clients[0] = { uuid: MACHINE, name: "none", ipv4: "", ipv6: "" };
-    const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    assert.equal(r.json.code, "no_address");
-  });
-});
-
-test("install: Komari refusals and missing task ids become clear job states", async () => {
-  for (const [code, expected, text] of [["-32040", "failed", /重新认证/], ["-32041", "failed", /权限不足/], ["-32000", "needs_reconcile", /未确认/]]) {
-    await withMachine(async ({ call, komari }) => {
-      komari.execError = Object.assign(new Error("x"), { code });
-      const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-      assert.equal(r.json.job.state, expected, code);
-      assert.match(r.json.job.message, text);
-      komari.execError = null;
-      if (expected === "failed") assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).status, 202, "a failed job does not block a retry");
-    });
-  }
-  await withMachine(async ({ call, komari }) => {
-    komari.execReply = {};
-    const r = await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    assert.equal(r.json.job.state, "needs_reconcile");
-    assert.match(r.json.job.message, /任务编号/);
-  });
-});
-
-test("install: a successful task adds the node with the generated token and probes it", async () => {
-  await withMachine(async ({ call, komari, agent, poll }) => {
-    const sent = await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10091 } });
-    const token = /--agent-token ([0-9a-f]{64}) /.exec(komari.execParams.command)[1];
-    komari.taskResult = null;
-    await poll();
-    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "running", "no exit code yet: still waiting, now marked running");
-    komari.taskResult = { output: "installing...", exit_code: undefined };
-    await poll();
-    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "running");
-    komari.taskResult = [{ stdout: "[waf-panel] 安装完成", exit_code: 0 }];
-    agent.calls.length = 0;
-    await poll();
-    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
-    assert.equal(job.state, "succeeded", job.message);
-    const nodes = (await call("GET", "/admin/nodes")).json.nodes;
-    assert.equal(nodes.length, 1);
-    assert.equal(nodes[0].url, "http://203.0.113.20:10091");
-    assert.equal(nodes[0].name, "hk-1");
-    const probe = agent.calls.find((c) => c.url === "http://203.0.113.20:10091/agent/health");
-    assert.ok(probe, "the new node is probed");
-    assert.equal(probe.headers.authorization, "Bearer " + token, "the stored token is the one that was sent to the machine");
-    await poll();
-    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 1, "polling again does not add it twice");
-    assert.equal(sent.status, 202);
-  });
-});
-
-test("install: reinstalling the same address updates the node instead of duplicating it", async () => {
-  await withMachine(async ({ call, komari, agent, poll }) => {
-    await call("POST", "/admin/nodes", { body: { name: "old", url: "http://203.0.113.20:10087", token: "old-token" } });
-    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    const token = /--agent-token ([0-9a-f]{64}) /.exec(komari.execParams.command)[1];
-    komari.taskResult = { exit_code: 0 };
-    agent.calls.length = 0;
-    await poll();
-    const nodes = (await call("GET", "/admin/nodes")).json.nodes;
-    assert.equal(nodes.length, 1);
-    assert.equal(nodes[0].name, "hk-1");
-    assert.equal(agent.calls.find((c) => c.url.endsWith("/agent/health")).headers.authorization, "Bearer " + token);
-  });
-});
-
-test("install: a failed task reports the tail of the output without leaking the token", async () => {
-  await withMachine(async ({ call, komari, poll }) => {
-    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    const token = /--agent-token ([0-9a-f]{64}) /.exec(komari.execParams.command)[1];
-    komari.taskResult = { output: "line1\n[waf-panel] 错误: 未检测到 1Panel，请先安装官方 1Panel\nran with --agent-token " + token + "\n", exit_code: 1 };
-    await poll();
-    const job = (await call("GET", "/admin/jobs")).json.jobs[0];
-    assert.equal(job.state, "failed");
-    assert.match(job.message, /退出码 1/);
-    assert.match(job.message, /未检测到 1Panel/);
-    assert.equal(job.message.includes(token), false);
-    assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 0, "a failed install adds no node");
-    assert.equal((await call("POST", "/admin/install", { body: { machineUuid: MACHINE } })).status, 202, "retry is allowed");
-  });
-});
-
-test("install: polling errors, permission refusals and the 30 minute timeout are handled", async () => {
-  await withMachine(async ({ call, komari, poll, storage }) => {
-    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    komari.taskError = Object.assign(new Error("x"), { code: "-32000" });
-    await poll();
-    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "dispatched", "a transient poll error keeps waiting");
-    komari.taskError = Object.assign(new Error("x"), { code: "-32041" });
-    await poll();
-    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "needs_reconcile");
-  });
-  await withMachine(async ({ call, komari, poll, storage }) => {
-    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    const file = path.join(storage, "waf", "nodes.json");
-    const state = JSON.parse(fs.readFileSync(file, "utf8"));
-    state.jobs[0].createdAt = new Date(Date.now() - 31 * 60 * 1000).toISOString();
-    fs.writeFileSync(file, JSON.stringify(state));
-    await poll();
-    assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "timed_out");
-  });
-});
-
-test("install: the stored job keeps the token encrypted and drops it once the job ends", async () => {
-  await withMachine(async ({ call, komari, poll, storage }) => {
-    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
-    const token = /--agent-token ([0-9a-f]{64}) /.exec(komari.execParams.command)[1];
-    const file = path.join(storage, "waf", "nodes.json");
-    let raw = fs.readFileSync(file, "utf8");
-    assert.equal(raw.includes(token), false);
-    assert.match(raw, /tokenBox/);
-    komari.taskResult = { exit_code: 0 };
-    await poll();
-    raw = fs.readFileSync(file, "utf8");
-    assert.equal(raw.includes("tokenBox") && /"jobs":\[\{[^}]*tokenBox/.test(raw), false, "no job keeps a token box after it ends");
-  });
-});
-
-test("install: the manifest asks for Komari RPC and the page offers the install form", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../komari-plugin.json"), "utf8"));
-  assert.equal(manifest.permissions.allowSystemRPC, true);
+test("the page uses the KNS shell and has no manual-add form or leftovers from the old console", () => {
   const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
-  assert.match(page, /id="installMachine"/);
-  assert.match(page, /\/install'/);
+  for (const gone of ["/login", "need_login", "submitPassword", "/static/", "'local'", "api/password", "nav-link", "nodes/delete", "addRemoteNode", 'id="nodeToken"', "Agent Token</label>"]) assert.equal(page.includes(gone), false, gone);
+  for (const shell of ['class="sidebar"', 'class="topbar"', 'class="page-head"', 'class="tabs nav"', 'class="brand"', 'id="themeSwitch"', 'id="nodePicker"', "data-waf-theme", "data-waf-embed", "KNS UI v3"]) assert.ok(page.includes(shell), shell);
+  for (const tab of ["nodes", "dashboard", "logs", "bans", "autoban", "pages", "jobs", "plugin"]) assert.ok(page.includes('data-page="' + tab + '"'), tab);
+  assert.match(page, /\/api\/waf\/admin/);
+  assert.match(page, /\.\/leaflet\.js/);
+  assert.match(page, /id="wizard"/);
+  assert.match(page, /postJson\('\/upgrade'/);
+  assert.match(page, /postJson\('\/uninstall'/);
+  assert.equal(/localhost|127\.0\.0\.1/.test(page), false);
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(scripts.length >= 2);
+  for (const source of scripts) assert.doesNotThrow(() => new Function(source));
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../komari-plugin.json"), "utf8"));
+  assert.equal(manifest.permissions.allowSystemRPC, true, "installing agents needs Komari machine list and remote exec");
+  assert.equal(manifest.pages[0].visibility, "admin");
 });

@@ -5,117 +5,580 @@
 <title>WAF 总控</title>
 <link rel="stylesheet" href="./leaflet.css"/>
 <style>
-:root{--bg:#f5f7fb;--card:#ffffff;--border:#d8dee9;--text:#1f2937;--muted:#667085;--primary:#2563eb;--danger:#dc2626;--success:#16a34a;--warning:#d97706;--radius:8px}
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
-.sidebar{width:150px;background:#fff;padding:16px 0;border-right:1px solid var(--border);flex-shrink:0}
-.sidebar h2{padding:0 12px 16px;font-size:14px;color:#111827;border-bottom:1px solid var(--border);margin-bottom:10px}
-.sidebar a{display:block;padding:11px 20px;color:var(--muted);text-decoration:none;font-size:13px;transition:.2s;border-left:3px solid transparent;cursor:pointer;white-space:nowrap}
-.sidebar a:hover,.sidebar a.active{color:#111827;background:#eef4ff;border-left-color:var(--primary)}
-.main{flex:1;min-width:0;padding:24px;overflow-y:auto;max-height:100vh}
-h1{font-size:22px;margin-bottom:20px;color:#111827}
+    /* ===== KNS UI v3 · semantic tokens ===== */
+    :root, html[data-waf-theme="light"] {
+      color-scheme: light;
+      --bg:#f6f8fc; --surface:#ffffff; --sidebar:#fbfcff;
+      --ink:#202b3c; --ink-2:#546278; --muted:#8290a5;
+      --line:#e5eaf1; --machine-border:#b7c5d8; --machine-shadow:0 2px 8px rgba(34,46,77,.07); --blue:#4264e9; --blue-hover:#3053d8; --blue-soft:#edf2ff; --blue-solid:#4264e9; --blue-solid-hover:#3053d8;
+      --green:#128665; --green-soft:#eaf7ef; --amber:#966a1f; --amber-soft:#fff5e2;
+      --red:#be494e; --red-soft:#fff0ef;
+      --shadow:0 6px 25px rgba(34,46,77,.032); --radius:15px;
+      --alt:#f3f6fb; --hover:#f6f8fe; --field:#ffffff; --icon-bg:#f0f4fc;
+      --font:-apple-system,BlinkMacSystemFont,"Inter","SF Pro Display","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    }
+    html[data-waf-theme="dark"] {
+      color-scheme: dark;
+      --bg:#0b111b; --surface:#141c29; --sidebar:#101722;
+      --ink:#eef3fc; --ink-2:#c0ccdd; --muted:#99a9bf;
+      --line:#2a3649; --machine-border:#536780; --machine-shadow:0 2px 10px rgba(0,0,0,.2); --blue:#94abff; --blue-hover:#b2c1ff; --blue-soft:#263656; --blue-solid:#4f6ef2; --blue-solid-hover:#6a85ff;
+      --green:#74d7b2; --green-soft:#193d33; --amber:#f1cb83; --amber-soft:#403322;
+      --red:#fa979c; --red-soft:#45252d;
+      --shadow:0 10px 40px rgba(0,0,0,.13); --radius:15px;
+      --alt:#1b2534; --hover:#202c3d; --field:#121a26; --icon-bg:#22304a;
+    }
+    html, body { margin:0; color:CanvasText; background: Canvas; background:var(--bg); color:var(--ink); font-family:var(--font); font-size:14px; line-height:1.55; -webkit-font-smoothing:antialiased; }
+    *,*::before,*::after { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    body { min-height:100vh; display:flex; align-items:stretch; }
+    .main { min-width:0; flex:1; display:flex; flex-direction:column; }
+    .content { width:100%; max-width:1370px; margin:0 auto; padding:30px 34px 72px; }
+    h1,h2,h3,h4 { letter-spacing:-.3px; }
+    h1 { margin:0; font-size:26px; line-height:1.25; }
+    h2 { font-size:16px; margin:0 0 12px; }
+    h3 { font-size:14px; margin:0 0 10px; }
+    p { margin:7px 0; }
+    a { color:var(--blue); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .muted { color:var(--muted); }
+    .small { font-size:11.5px; line-height:1.65; }
+    .error { color:var(--red); }
+    .success { color:var(--green); }
+    .empty-state { padding:38px 12px; text-align:center; color:var(--muted); }
+    :focus-visible { outline:3px solid color-mix(in srgb,var(--blue) 55%,transparent); outline-offset:2px; }
+    .card,.machine-card,.node-card,.result-item,.grid>* { min-width:0; overflow-wrap:anywhere; }
+
+    /* ===== app shell ===== */
+    .sidebar { position:sticky; top:0; height:100vh; width:226px; flex:none; padding:24px 14px 18px; display:flex; flex-direction:column; gap:6px; background:var(--sidebar); border-right:1px solid var(--line); z-index:20; }
+    .brand { display:flex; align-items:center; gap:11px; padding:2px 10px 26px; }
+    .logo { width:36px; height:36px; flex:none; border-radius:12px; background:#324fa2; color:#fff; display:grid; place-items:center; font-weight:800; font-size:18px; letter-spacing:-2px; box-shadow:0 5px 14px rgba(23,53,127,.14); }
+    .brand-name { font-size:17px; font-weight:800; letter-spacing:-.5px; line-height:1.1; }
+    .brand-sub { font-size:11px; color:var(--muted); margin-top:4px; letter-spacing:.3px; }
+    .nav-label { font-size:10px; color:var(--muted); font-weight:800; letter-spacing:1.4px; padding:0 12px 8px; text-transform:uppercase; }
+    .nav { display:flex; flex-direction:column; gap:4px; }
+    .tab { display:flex; align-items:center; gap:10px; width:100%; min-height:42px; padding:9px 12px; border:0; border-radius:10px; background:transparent; color:var(--ink-2); font:inherit; font-size:13px; font-weight:650; text-align:left; cursor:pointer; transition:background .15s,color .15s; }
+    .tab:hover { background:var(--alt); color:var(--ink); }
+    .tab.active { background:var(--blue-soft); color:var(--blue); font-weight:750; }
+    .tab .ico { width:17px; height:17px; flex:none; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+    .tab .txt { min-width:0; }
+    .nav-spacer { flex:1; }
+    .sidebar-foot { margin:10px 2px 0; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+    .foot-label { font-size:11px; font-weight:750; display:flex; align-items:center; gap:6px; }
+    .foot-desc { font-size:10.5px; color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
+    .dot { width:7px; height:7px; border-radius:50%; background:var(--green); display:inline-block; flex:none; }
+
+    .topbar { position:sticky; top:0; z-index:15; height:64px; padding:0 34px; display:flex; align-items:center; justify-content:space-between; gap:14px; border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--surface) 88%,transparent); backdrop-filter:blur(14px); }
+    .crumb { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; color:var(--muted); }
+    .crumb strong { color:var(--ink-2); font-weight:750; }
+    .top-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
+    .seg { display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:var(--alt); }
+    .seg button { border:0; border-radius:7px; padding:6px 10px; background:transparent; color:var(--muted); font:inherit; font-size:11px; font-weight:750; min-height:28px; cursor:pointer; }
+    .seg button[aria-pressed="true"] { background:var(--surface); color:var(--ink); box-shadow:0 1px 4px rgba(15,25,45,.08); }
+    .theme-state { font-size:11px; color:var(--muted); white-space:nowrap; }
+
+    /* ===== page head ===== */
+    .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:18px; flex-wrap:wrap; margin-bottom:18px; }
+    .page-head h1 { margin:0 0 6px; }
+    .eyebrow { color:var(--blue); font-weight:800; font-size:10px; letter-spacing:1.7px; text-transform:uppercase; margin-bottom:7px; }
+    .lead { margin:0; color:var(--muted); font-size:13px; }
+
+    /* ===== controls ===== */
+    button { border:1px solid var(--blue-solid); border-radius:10px; padding:9px 14px; min-height:39px; background:var(--blue-solid); color:#fff; font:inherit; font-size:12px; font-weight:750; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; transition:background .15s,border-color .15s,color .15s; }
+    button:hover { background:var(--blue-solid-hover); border-color:var(--blue-solid-hover); }
+    button.secondary { background:var(--surface); border-color:var(--line); color:var(--ink-2); }
+    button.secondary:hover { background:var(--hover); border-color:var(--line); color:var(--ink); }
+    button.danger { background:var(--surface); border-color:var(--line); color:var(--red); }
+    button.danger:hover { background:var(--red-soft); border-color:var(--red); color:var(--red); }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    button[aria-busy="true"] { cursor:wait; }
+    .actions,.toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .toolbar { justify-content:space-between; margin:0 0 14px; }
+    .row-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+    label { display:block; font-weight:650; color:var(--ink-2); min-width:0; }
+    input,select,textarea { box-sizing:border-box; width:100%; margin-top:5px; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:var(--field); color:var(--ink); font:inherit; font-size:13px; min-height:39px; }
+    input::placeholder,textarea::placeholder { color:var(--muted); }
+    input:focus,select:focus,textarea:focus { outline:0; border-color:var(--blue); box-shadow:0 0 0 3px var(--blue-soft); }
+    input[type=checkbox],input[type=radio] { width:auto; min-height:0; margin:0 7px 0 0; padding:0; accent-color:var(--blue); vertical-align:-2px; }
+    label:has(> input[type=checkbox]) { font-weight:500; }
+    textarea { resize:vertical; }
+    textarea { resize:vertical; }
+    input[type=file] { width:auto; min-height:0; padding:7px 9px; }
+    .toolbar select { width:auto; min-width:190px; }
+    fieldset { border:0; padding:0; margin:0; }
+    .tab:hover { background:var(--alt); color:var(--ink); }
+    .tab.active:hover { background:var(--blue-soft); color:var(--blue); }
+    .seg button:hover { background:var(--alt); color:var(--ink); }
+    .seg button[aria-pressed="true"]:hover { background:var(--surface); color:var(--ink); }
+
+    /* ===== surfaces ===== */
+    section.panel { display:none; }
+    section.panel.active { display:block; }
+    .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:20px 22px; margin:0 0 16px; box-shadow:none; }
+    .hero { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+    .hero-copy { max-width:680px; }
+    .hero h2 { font-size:19px; margin-bottom:4px; }
+    .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; }
+    .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:0 0 18px; }
+    .metric { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; min-height:104px; }
+    .metric-top { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--ink-2); font-size:12px; font-weight:650; }
+    .metric-icon { width:30px; height:30px; flex:none; border-radius:10px; background:var(--icon-bg); color:var(--blue); display:grid; place-items:center; }
+    .metric-icon svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    .metric strong,.metric-val { display:block; margin-top:6px; font-size:29px; line-height:1.1; letter-spacing:-1.1px; }
+    .metric-foot { display:block; margin-top:6px; color:var(--muted); font-size:11px; }
+    #attentionMetric:hover { border-color:var(--blue); }
+    .result-list,.delivery-grid,.setup-steps,.deploy-steps { display:grid; gap:11px; }
+    .result-item { border:1px solid var(--line); border-radius:11px; padding:11px 13px; background:var(--surface); }
+    .result-item strong { font-size:12px; }
+    .result-item p { font-size:12px; color:var(--ink-2); }
+    .notice { border:1px solid color-mix(in srgb,var(--amber) 24%,transparent); border-left:4px solid var(--amber); border-radius:10px; padding:10px 13px; background:var(--amber-soft); color:var(--ink-2); font-size:12px; }
+    .draft-notice { padding:9px 12px; border:1px solid color-mix(in srgb,var(--amber) 24%,transparent); border-left:4px solid var(--amber); border-radius:10px; background:var(--amber-soft); color:var(--ink-2); }
+    .status { min-height:1.5em; margin:8px 0; font-size:12px; color:var(--muted); }
+    .status.error { color:var(--red); }
+    .status.success { color:var(--green); }
+    .status.muted { color:var(--muted); }
+    .inline-result { min-height:1.4em; margin:8px 0 0; overflow-wrap:anywhere; font-size:11.5px; }
+    .pill { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:7px; background:var(--alt); color:var(--muted); font-size:11px; font-weight:750; white-space:nowrap; }
+    .pill.success { background:var(--green-soft); color:var(--green); }
+    .pill.error { background:var(--red-soft); color:var(--red); }
+
+    /* ===== tables ===== */
+    .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:12px; }
+    table { border-collapse:collapse; width:100%; min-width:640px; }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); font-size:12px; }
+    th { background:var(--alt); color:var(--ink-2); font-size:11px; font-weight:750; white-space:nowrap; }
+    tr:last-child td { border-bottom:0; }
+    td code { overflow-wrap:anywhere; }
+
+    /* ===== machine / node ===== */
+    .machine-list { display:grid; gap:12px; }
+    .machine-list[data-layout="grid3"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .machine-list[data-layout="single"] { grid-template-columns:minmax(0,1fr); }
+    .machine-list[data-layout="list"] { grid-template-columns:minmax(0,1fr); gap:6px; }
+    .machine-toolbar { display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap; margin:16px 0 12px; }
+    .machine-toolbar>label { min-width:132px; flex:1 1 145px; font-size:11px; }
+    .machine-toolbar>.machine-search { flex:2 1 220px; }
+    .machine-toolbar .machine-unmanaged-toggle { display:flex; align-items:center; gap:5px; flex:0 1 auto; min-height:39px; white-space:nowrap; }
+    .machine-layout-switch { flex:none; }
+    .machine-card .discovery-summary { margin-top:12px; padding:11px; border:1px solid var(--line); border-radius:11px; background:var(--alt); }
+    .discovery-summary>strong { display:block; font-size:12px; }
+    .discovery-summary .result-item { margin-top:8px; background:var(--surface); }
+    .discovery-summary .discovery-disclosure { margin:7px 0; }
+    .machine-list[data-layout="grid3"] .machine-card { padding:14px; }
+    .machine-list[data-layout="grid3"] .machine-nodes { margin-top:10px; }
+    .machine-list[data-layout="list"] .machine-card { display:grid; grid-template-columns:minmax(220px,1.1fr) minmax(180px,1fr) minmax(210px,auto); gap:5px 14px; align-items:center; padding:10px 14px; border-radius:11px; }
+    .machine-list[data-layout="list"] .machine-card>.machine-heading { grid-column:1; }
+    .machine-list[data-layout="list"] .machine-card>p:not(.inline-result) { grid-column:2; margin:0; }
+    .machine-list[data-layout="list"] .machine-card>.machine-tools { grid-column:3; margin:0; }
+    .machine-list[data-layout="list"] .machine-card>.inline-result { grid-column:1/-1; margin:0; }
+    .machine-list[data-layout="list"] .machine-card>.machine-nodes,
+    .machine-list[data-layout="list"] .machine-card>.machine-advanced,
+    .machine-list[data-layout="list"] .machine-card>.job-history,
+    .machine-list[data-layout="list"] .machine-card>.discovery-summary { grid-column:1/-1; width:100%; }
+    .machine-card { border:2px solid var(--machine-border); border-radius:var(--radius); padding:16px 18px; background:var(--surface); box-shadow:var(--machine-shadow); }
+    .machine-card.highlight { outline:2px solid var(--blue); outline-offset:2px; }
+    .machine-heading,.node-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .machine-heading h3,.node-heading h4 { margin:0; overflow-wrap:anywhere; }
+    .machine-heading h3 { font-size:14px; font-weight:800; }
+    .node-heading h4 { font-size:12.5px; font-weight:780; }
+    .machine-meta,.node-meta,.machine-tools { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+    .machine-tools { margin-top:11px; }
+    .machine-tools label { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:600; color:var(--muted); }
+    .node-list { display:grid; gap:9px; margin-top:10px; }
+    .node-card { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--alt); }
+    .node-card.highlight { outline:2px solid var(--blue); outline-offset:2px; }
+    .node-card p { font-size:12px; }
+    .node-actions { margin-top:9px; }
+    .machine-nodes,.machine-advanced { margin-top:12px; }
+    .machine-advanced { border-top:1px solid var(--line); padding-top:12px; }
+    .machine-nodes>summary,.machine-advanced>summary,.advanced-fields>summary,.job-history>summary,.operation-optional-fields>summary { cursor:pointer; font-weight:750; color:var(--ink-2); padding:4px 0; }
+    .machine-search { min-width:min(100%,230px); font-weight:650; }
+    .machine-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin:0 0 14px; }
+    .machine-toolbar > label,.machine-toolbar > .filter-field { flex:0 1 175px; min-width:0; font-size:11.5px; }
+    .machine-toolbar .machine-search { flex:1 1 240px; }
+    .filter-field { min-width:0; }
+    .filter-label { display:block; font-weight:650; color:var(--ink-2); }
+    .filter-select { position:relative; margin-top:5px; }
+    .filter-native { position:absolute; width:1px; height:1px; margin:0; padding:0; border:0; opacity:0; pointer-events:none; }
+    .filter-trigger { width:100%; min-height:39px; margin:0; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:var(--field); color:var(--ink); font:inherit; font-size:13px; font-weight:500; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; }
+    .filter-trigger:hover { background:var(--hover); border-color:var(--line); color:var(--ink); }
+    .filter-trigger[aria-expanded="true"] { border-color:var(--blue); box-shadow:0 0 0 3px var(--blue-soft); }
+    .filter-value { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .filter-caret { width:14px; height:14px; flex:none; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; transition:transform .15s; }
+    .filter-trigger[aria-expanded="true"] .filter-caret { transform:rotate(180deg); }
+    .filter-menu { position:absolute; z-index:30; top:calc(100% + 6px); left:0; right:0; max-height:260px; overflow:auto; padding:5px; border:1px solid var(--line); border-radius:11px; background:var(--surface); box-shadow:0 14px 35px rgba(15,25,45,.16); }
+    .filter-menu-up { top:auto; bottom:calc(100% + 6px); }
+    .filter-option { width:100%; min-height:34px; margin:0; padding:7px 9px; border:0; border-radius:8px; background:transparent; color:var(--ink-2); font:inherit; font-size:12px; font-weight:600; text-align:left; display:flex; align-items:center; justify-content:flex-start; }
+    .filter-option:hover,.filter-option:focus-visible { background:var(--alt); color:var(--ink); }
+    .filter-option[aria-selected="true"] { background:var(--blue-soft); color:var(--blue); }
+    .machine-unmanaged-toggle { display:flex; align-items:center; gap:6px; flex:0 0 auto; padding-bottom:9px; font-weight:600; }
+    .machine-unmanaged-toggle input { margin:0; }
+    .machine-layout-switch { margin-left:auto; }
+    .machine-layout-switch button { min-height:28px; padding:6px 9px; }
+    #machineRows[data-layout="grid3"] { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+    #machineRows[data-layout="single"],#machineRows[data-layout="list"] { display:grid; grid-template-columns:1fr; gap:12px; }
+    #machineRows[data-layout="list"] .machine-card { padding:12px 14px; }
+    .job-history { margin-top:12px; }
+    .job-history > strong { display:block; margin:8px 0; font-size:12px; }
+
+    /* ===== install wizard / protocols ===== */
+    .wizard-progress { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+    .wizard-progress span { padding:6px 11px; border-radius:999px; background:var(--alt); color:var(--muted); font-size:11px; font-weight:700; }
+    .wizard-progress span.current { background:var(--blue-soft); color:var(--blue); }
+    .deploy-protocols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+    .protocol-card { border:1px solid var(--line); border-radius:12px; padding:13px; background:var(--surface); }
+    .protocol-card.selected { border-color:var(--blue); background:var(--blue-soft); box-shadow:0 0 0 1px var(--blue); }
+    .protocol-card>label:first-child { display:flex; align-items:center; gap:7px; color:var(--ink); font-weight:750; }
+    .protocol-card>label:first-child input { margin:0; }
+    .protocol-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:9px; }
+    .protocol-fields label { font-size:11.5px; }
+    .protocol-advanced-summary { display:block; margin-top:8px; padding-top:7px; border-top:1px dashed var(--line); color:var(--muted); font-size:11px; line-height:1.6; }
+    .advanced-reset { margin-top:8px; }
+    .advanced-fields { margin-top:9px; }
+    .connection-preview,#connectionPreview { white-space:pre-line; overflow-wrap:anywhere; }
+    .home-subscription { display:grid; grid-template-columns:minmax(180px,1fr) auto; gap:12px; align-items:end; }
+    #defaultSubscriptionCard .hero { margin-bottom:6px; }
+
+    /* ===== subscription / profile ===== */
+    .profile-filters { margin:14px 0; }
+    .profile-filters small { display:block; margin-top:4px; }
+    .profile-choice-filter { min-width:0; }
+    .profile-choice-filter-title { display:block; margin-bottom:6px; font-weight:700; }
+    .profile-choice-dropdown { margin:4px 0; }
+    .profile-choice-dropdown>summary { cursor:pointer; border:1px solid var(--line); border-radius:10px; padding:9px 11px; background:var(--surface); color:var(--ink-2); font-weight:650; }
+    .profile-choice-panel { margin-top:7px; padding:10px; border:1px solid var(--line); border-radius:11px; background:var(--surface); }
+    .profile-choice-tools { display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap; }
+    .profile-choice-tools input[type="search"] { min-width:0; margin:0; flex:1; }
+    .profile-choice-list { max-height:230px; overflow:auto; border:1px solid var(--line); border-radius:9px; background:var(--surface); }
+    .profile-choice-option { display:flex; align-items:flex-start; gap:9px; padding:8px 10px; border-bottom:1px solid var(--line); font-weight:500; cursor:pointer; }
+    .profile-choice-option:last-child { border-bottom:0; }
+    .profile-choice-option input { margin:3px 0 0; }
+    .profile-choice-option span { min-width:0; overflow-wrap:anywhere; }
+    .profile-choice-chips { display:flex; flex-wrap:wrap; gap:6px; margin:7px 0; }
+    .profile-choice-chip { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:4px 8px; border-radius:999px; background:var(--blue-soft); color:var(--blue); font-size:11.5px; }
+    .profile-choice-chip span { overflow-wrap:anywhere; }
+    .profile-choice-chip button { padding:0 3px; min-width:22px; min-height:22px; border:0; background:transparent; color:inherit; }
+    .format-list { display:flex; flex-wrap:wrap; gap:12px; margin:10px 0; }
+    .format-list label { font-weight:500; }
+    #profileRows .card { padding:18px 20px; }
+    #profileRows .card h3 { font-size:15px; font-weight:820; }
+
+    /* Subscription editor stays visible beside the list on wide screens. */
+    dialog.profile-drawer { position:fixed; inset:0 0 0 auto; margin:0; width:min(620px, 100vw); max-width:100vw; height:100dvh; max-height:100dvh; padding:0; border:0; border-left:1px solid var(--line); border-radius:0; overflow:hidden; }
+    .profile-drawer-shell { display:flex; flex-direction:column; height:100%; min-height:0; }
+    .profile-drawer-header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:22px 24px 16px; border-bottom:1px solid var(--line); }
+    .profile-drawer-header h2,.profile-drawer-header p { margin:0; }
+    .profile-drawer-header p { margin-top:5px; }
+    .profile-drawer-header button { font-size:22px; line-height:1; }
+    .profile-drawer-body { flex:1; min-height:0; overflow:auto; padding:4px 24px 24px; }
+    .profile-drawer-body section { padding:16px 0; border-bottom:1px solid var(--line); }
+    .profile-drawer-body h3 { margin:0 0 10px; }
+    .profile-drawer-footer { flex:none; padding:12px 24px 18px; border-top:1px solid var(--line); background:var(--surface); text-align:left; }
+    .profile-drawer-footer .actions { margin-top:8px; }
+    .profile-drawer-footer p { margin:0; }
+    @media(max-width:560px) { dialog.profile-drawer { width:100vw; border:0; } .profile-drawer-header,.profile-drawer-footer { padding-left:16px; padding-right:16px; } .profile-drawer-body { padding-left:16px; padding-right:16px; } .profile-drawer-body .grid { grid-template-columns:1fr; } }
+
+    /* ===== dialogs ===== */
+    dialog { width:min(640px, calc(100vw - 28px)); max-height:calc(100vh - 28px); overflow:auto; border:1px solid var(--line); border-radius:16px; padding:22px; color:var(--ink); background:var(--surface); box-shadow:0 30px 80px rgba(10,20,40,.28); }
+    dialog::backdrop { background:rgba(10,18,30,.5); }
+    dialog h2 { font-size:18px; }
+    .operation-copy,.setup-summary { white-space:pre-wrap; overflow-wrap:anywhere; }
+    .operation-field { margin:10px 0; }
+    .operation-optional-fields { margin:12px 0; border-top:1px dashed var(--line); padding-top:10px; }
+    dialog .actions { justify-content:flex-end; margin-top:14px; }
+    .delivery-grid { grid-template-columns:1fr; }
+    .qr-panel { margin-top:10px; padding:11px; border:1px solid var(--line); border-radius:11px; width:max-content; max-width:100%; background:var(--alt); color:inherit; }
+    .qr-panel svg { display:block; width:200px; max-width:100%; height:auto; background:#fff; border-radius:7px; }
+
+    /* ===== footer ===== */
+    footer { padding:20px 0 4px; text-align:center; color:var(--muted); font-size:11px; }
+    footer button { min-height:28px; padding:4px 9px; font-size:11px; }
+    footer a { color:var(--blue); }
+
+    /* ===== install wizard UX ===== */
+    .install-machine-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+    .install-machine-toolbar .machine-search { flex:1 1 260px; }
+    .install-machine-toolbar .machine-unmanaged-toggle { padding-bottom:9px; }
+    .install-selection-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:12px 0 10px; }
+    .install-selection-bar .actions { margin-left:auto; }
+    dialog.install-drawer { width:min(720px, 100vw); }
+    #installMachines { max-height:min(42dvh, 360px); overflow-y:auto; overscroll-behavior:contain; padding:2px; align-content:start; }
+    .machine-select-card { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-rows:auto auto; column-gap:10px; row-gap:2px; align-items:center; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); cursor:pointer; transition:border-color .15s,background .15s,box-shadow .15s; }
+    .machine-select-card:hover { border-color:var(--blue); background:var(--hover); }
+    .machine-select-card.selected { border-color:var(--blue); background:var(--blue-soft); box-shadow:0 0 0 1px var(--blue); }
+    .machine-select-card input { grid-row:1 / span 2; width:16px; height:16px; margin:0; accent-color:var(--blue); }
+    .machine-select-card strong { grid-column:2; grid-row:1; font-size:13px; overflow-wrap:anywhere; }
+    .machine-select-card small { grid-column:2; grid-row:2; }
+    .machine-select-card .pill { grid-column:3; grid-row:1 / span 2; }
+    .machine-select-card .install-check-message { grid-column:2 / -1; grid-row:3; margin:4px 0 0; overflow-wrap:anywhere; }
+    .machine-select-card:has(input:disabled) { opacity:.6; cursor:not-allowed; }
+    .deploy-summary { display:grid; gap:14px; }
+    .deploy-summary-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .deploy-summary-head h3 { margin:0 0 4px; font-size:17px; }
+    .deploy-summary-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .deploy-summary-section { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--alt); }
+    .deploy-summary-section h4 { margin:0 0 7px; font-size:12px; color:var(--ink-2); }
+    .deploy-summary-section ul { margin:0; padding:0; list-style:none; display:grid; gap:5px; }
+    .deploy-summary-section li { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; }
+    .deploy-chips { display:flex; flex-wrap:wrap; gap:6px; }
+    .deploy-chip { display:inline-flex; align-items:center; gap:5px; border-radius:999px; padding:4px 9px; background:var(--surface); border:1px solid var(--line); font-size:11.5px; }
+    .deploy-preview { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--surface); }
+    .deploy-preview h4 { margin:0 0 7px; font-size:12px; color:var(--ink-2); }
+    .deploy-preview pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; color:var(--ink-2); }
+    .deploy-actions { margin-top:4px; }
+    .deploy-task-panel { border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; background:var(--surface); margin-top:14px; }
+    .deploy-task-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:8px; }
+    .deploy-task-head h3 { margin:0; font-size:15px; }
+    .deploy-task-head .actions { margin-left:auto; }
+    .deploy-task-panel .result-item { background:var(--alt); }
+    @media(max-width:560px){ .deploy-summary-grid{grid-template-columns:1fr;} .machine-select-card{grid-template-columns:auto minmax(0,1fr);} .machine-select-card .pill{grid-column:2;grid-row:3;justify-self:start;} }
+
+    /* ===== embedded in Komari admin iframe ===== */
+    html[data-waf-embed="1"] body { display:block; }
+    html[data-waf-embed="1"] .sidebar { position:sticky; top:0; height:auto; width:auto; flex-direction:row; align-items:center; padding:8px 16px; border-right:0; border-bottom:1px solid var(--line); }
+    html[data-waf-embed="1"] .brand { padding:0; margin-right:6px; }
+    html[data-waf-embed="1"] .brand-name,html[data-waf-embed="1"] .brand-sub,html[data-waf-embed="1"] .nav-label,html[data-waf-embed="1"] .sidebar-foot,html[data-waf-embed="1"] .nav-spacer { display:none; }
+    html[data-waf-embed="1"] .nav { flex-direction:row; gap:4px; flex:1; justify-content:flex-end; }
+    html[data-waf-embed="1"] .nav .tab { width:auto; min-height:38px; padding:7px 11px; }
+    html[data-waf-embed="1"] .topbar { position:static; height:52px; padding:0 20px; }
+    html[data-waf-embed="1"] .content { max-width:none; padding:20px 20px 60px; }
+
+    /* ===== responsive ===== */
+    @media (max-width:1100px) {
+      .sidebar { width:200px; }
+      .content { padding:26px 24px 64px; }
+      .topbar { padding:0 24px; }
+      .grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .machine-list[data-layout="grid3"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      #machineRows[data-layout="grid3"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
+    @media (max-width:820px) {
+      .sidebar { width:100%; height:auto; position:sticky; top:0; flex-direction:row; align-items:center; gap:8px; padding:8px 12px; border-right:0; border-bottom:1px solid var(--line); }
+      .brand { padding:0; gap:8px; }
+      .brand-name,.brand-sub,.nav-label,.sidebar-foot,.nav-spacer { display:none; }
+      .logo { width:32px; height:32px; font-size:16px; }
+      .nav { flex-direction:row; gap:3px; flex:1; justify-content:flex-end; }
+      .tab { width:auto; min-height:38px; padding:7px 10px; font-size:12px; }
+      body { display:block; }
+      .topbar { position:static; height:52px; padding:0 14px; }
+      .content { padding:22px 16px 64px; }
+      .page-head { align-items:flex-start; }
+      .page-head h1 { font-size:23px; }
+      .home-subscription { grid-template-columns:1fr; }
+      .machine-list[data-layout="grid3"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .machine-list[data-layout="list"] .machine-card { grid-template-columns:minmax(0,1fr) auto; }
+      .machine-list[data-layout="list"] .machine-card>.machine-heading { grid-column:1; }
+      .machine-list[data-layout="list"] .machine-card>p:not(.inline-result) { grid-column:1; }
+      .machine-list[data-layout="list"] .machine-card>.machine-tools { grid-column:2; grid-row:1 / span 3; }
+      #machineRows[data-layout="grid3"] { grid-template-columns:1fr; }
+      .machine-layout-switch { margin-left:0; }
+    }
+    @media (max-width:560px) {
+      .content { padding:18px 12px 56px; }
+      .topbar { height:48px; padding:0 10px; }
+      .crumb { display:none; }
+      .theme-state { display:none; }
+      .seg button { padding:5px 8px; }
+      .grid,.deploy-protocols,.protocol-fields { grid-template-columns:1fr; }
+      .card,.machine-card { padding:14px; border-radius:13px; }
+      .metrics { gap:9px; }
+      .machine-list[data-layout="grid3"] { grid-template-columns:minmax(0,1fr); }
+      .machine-toolbar { align-items:stretch; }
+      .machine-toolbar>label { flex-basis:calc(50% - 6px); }
+      .machine-toolbar>.machine-search { flex-basis:100%; }
+      .machine-layout-switch { width:100%; }
+      .machine-layout-switch button { flex:1; padding:5px 6px; }
+      .machine-list[data-layout="list"] .machine-card { grid-template-columns:minmax(0,1fr); }
+      .machine-list[data-layout="list"] .machine-card>.machine-heading,
+      .machine-list[data-layout="list"] .machine-card>p:not(.inline-result),
+      .machine-list[data-layout="list"] .machine-card>.machine-tools { grid-column:1; grid-row:auto; }
+      .metric { padding:14px; min-height:92px; }
+      .metric strong { font-size:25px; }
+      .page-head h1 { font-size:22px; }
+      table { min-width:0; }
+      thead { display:none; }
+      tr,td { display:block; }
+      td { border:0; padding:4px 0; }
+      tr { border-bottom:1px solid var(--line); padding:8px 0; }
+      .table-wrap { border:0; }
+      .node-heading,.machine-heading { align-items:stretch; }
+      .tab { justify-content:center; min-width:44px; min-height:44px; padding:8px; }
+      .tab .txt { display:none; }
+      .nav { justify-content:space-between; }
+    }
+    @media (max-width:360px) {
+      .content { padding:14px 10px 50px; }
+      .card,.machine-card { padding:11px; border-radius:11px; }
+      h1 { font-size:20px; }
+      button { padding:8px 10px; }
+      .tab { padding:6px 7px; gap:6px; }
+      .tab .txt { display:none; }
+    }
+    @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
+
+  
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
 .card .label{font-size:12px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px}
-.card .value{font-size:28px;font-weight:700;color:#111827}
+.card .value{font-size:28px;font-weight:700;color:var(--ink)}
 .card .sub{font-size:12px;color:var(--muted);margin-top:4px}
-table{width:100%;border-collapse:collapse}th,td{padding:10px 14px;text-align:left;font-size:13px;border-bottom:1px solid var(--border)}
-th{color:var(--muted);font-weight:600;background:#f8fafc;position:sticky;top:0}
-tr:hover td{background:#f8fafc}
-.badge{padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
-.badge-danger{background:rgba(224,49,49,.2);color:var(--danger)}.badge-success{background:rgba(47,158,68,.2);color:var(--success)}.badge-warn{background:rgba(240,140,0,.2);color:var(--warning)}
-.btn{padding:8px 16px;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;transition:.2s}
-.btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{opacity:.85}
-.btn-danger{background:var(--danger);color:#fff}.btn-sm{padding:4px 10px;font-size:12px}
-input,select,textarea{background:#fff;border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:6px;font-size:13px;outline:none;width:100%;max-width:100%;box-sizing:border-box}
-textarea{resize:vertical}
-input:focus,select:focus,textarea:focus{border-color:var(--primary)}
-.form-group{margin-bottom:16px}.form-group label{display:block;margin-bottom:6px;font-size:13px;color:var(--muted)}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .flex{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
-.section-title{font-size:15px;color:#111827;margin-bottom:14px}
+.section-title{font-size:15px;color:var(--ink);margin-bottom:14px}
 .table-scroll{width:100%;overflow-x:auto}
 .attack-log-table table{min-width:1180px;table-layout:fixed}
-.attack-log-table th:nth-child(1){width:160px}.attack-log-table th:nth-child(2){width:140px}.attack-log-table th:nth-child(3){width:140px}.attack-log-table th:nth-child(4){width:220px}.attack-log-table th:nth-child(5){width:200px}.attack-log-table th:nth-child(6){width:110px}.attack-log-table th:nth-child(7){width:120px}.attack-log-table th:nth-child(8){width:70px}
-.attack-log-table th,.attack-log-table td{vertical-align:middle}.attack-log-table td:nth-child(1),.attack-log-table td:nth-child(2),.attack-log-table td:nth-child(6),.attack-log-table td:nth-child(7),.attack-log-table td:nth-child(8){white-space:nowrap}
+.attack-log-table th:nth-child(1){width:160px}
+.attack-log-table th:nth-child(2){width:140px}
+.attack-log-table th:nth-child(3){width:140px}
+.attack-log-table th:nth-child(4){width:220px}
+.attack-log-table th:nth-child(5){width:200px}
+.attack-log-table th:nth-child(6){width:110px}
+.attack-log-table th:nth-child(7){width:120px}
+.attack-log-table th:nth-child(8){width:70px}
+.attack-log-table th,.attack-log-table td{vertical-align:middle}
+.attack-log-table td:nth-child(1),.attack-log-table td:nth-child(2),.attack-log-table td:nth-child(6),.attack-log-table td:nth-child(7),.attack-log-table td:nth-child(8){white-space:nowrap}
 .cell-clip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dashboard-top{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(360px,.95fr);gap:12px;align-items:stretch;margin-bottom:16px}.dashboard-map{height:560px;min-height:0;width:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:#eef2f7}.dashboard-side{display:grid;grid-template-rows:auto 1fr;gap:10px;min-width:0}.dashboard-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}.dashboard-stats .card,.dashboard-side>.card{min-width:0;padding:12px}.dashboard-stats .card .value{font-size:22px}.dashboard-stats .card .sub{font-size:11px}.dashboard-side>.dashboard-grid{display:contents}.dashboard-side>.dashboard-grid>.card{margin:0}.dashboard-side .geo-controls{grid-template-columns:auto 1fr;gap:7px 10px}.dashboard-side .geo-controls .form-group{margin-bottom:0}.dashboard-side .geo-controls .form-group:first-child{grid-column:1}.dashboard-side .geo-controls .form-group:nth-child(2){grid-column:2}.dashboard-side .geo-controls .form-group:last-child{grid-column:1/-1}.dashboard-side .btn{padding:6px 10px;font-size:12px}
+.dashboard-top{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(360px,.95fr);gap:12px;align-items:stretch;margin-bottom:16px}
+.dashboard-map{height:560px;min-height:0;width:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--alt)}
+.dashboard-side{display:grid;grid-template-rows:auto 1fr;gap:10px;min-width:0}
+.dashboard-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}
+.dashboard-stats .card,.dashboard-side>.card{min-width:0;padding:12px}
+.dashboard-stats .card .value{font-size:22px}
+.dashboard-stats .card .sub{font-size:11px}
+.dashboard-side>.dashboard-grid{display:contents}
+.dashboard-side>.dashboard-grid>.card{margin:0}
+.dashboard-side .geo-controls{grid-template-columns:auto 1fr;gap:7px 10px}
+.dashboard-side .geo-controls .form-group{margin-bottom:0}
+.dashboard-side .geo-controls .form-group:first-child{grid-column:1}
+.dashboard-side .geo-controls .form-group:nth-child(2){grid-column:2}
+.dashboard-side .geo-controls .form-group:last-child{grid-column:1/-1}
+.dashboard-side .btn{padding:6px 10px;font-size:12px}
 .dashboard-recent{margin-bottom:24px}
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,.75fr);gap:16px;margin-bottom:24px;align-items:start}
 .geo-controls{display:grid;grid-template-columns:130px 180px minmax(220px,1fr);gap:12px;align-items:end}
 .geo-controls .form-group{margin-bottom:0}
 .toggle{width:44px;height:24px;border-radius:12px;position:relative;cursor:pointer;transition:.3s;display:inline-block}
-.toggle.on{background:var(--success)}.toggle.off{background:var(--border)}
-.toggle::after{content:'';position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.3s}
+.toggle.on{background:var(--success)}
+.toggle.off{background:var(--border)}
+.toggle::after{content:'';position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:var(--surface);transition:.3s}
 .toggle.on::after{left:22px}
 .pagination{display:flex;gap:8px;margin-top:16px;justify-content:center;align-items:center;flex-wrap:wrap;clear:both}
 .pagination button{width:34px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:6px;cursor:pointer;font-size:12px;line-height:1;flex:0 0 34px}
-.pagination button.active{background:var(--primary);border-color:var(--primary);color:#fff}
+.pagination button.active{background:var(--primary);border-color:var(--primary);color:var(--surface)}
 .pagination button:disabled{opacity:.4;cursor:default}
 .pagination .ellipsis{width:24px;text-align:center;color:var(--muted);flex:0 0 24px}
 .modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:1000}
 .modal{background:var(--card);border-radius:var(--radius);padding:24px;max-width:700px;width:90%;max-height:80vh;overflow-y:auto;border:1px solid var(--border)}
-.modal h3{margin-bottom:16px;color:#111827}.modal-close{float:right;cursor:pointer;color:var(--muted);font-size:20px;background:none;border:none}
-pre{background:#f8fafc;padding:12px;border-radius:6px;font-size:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
-.toast{position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:8px;color:#fff;font-size:13px;z-index:2000;animation:slideUp .3s}
-.toast-success{background:var(--success)}.toast-error{background:var(--danger)}
+.modal h3{margin-bottom:16px;color:var(--ink)}
+.modal-close{float:right;cursor:pointer;color:var(--muted);font-size:20px;background:none;border:none}
+pre{background:var(--alt);padding:12px;border-radius:6px;font-size:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+.toast{position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:8px;color:var(--surface);font-size:13px;z-index:2000;animation:slideUp .3s}
+.toast-success{background:var(--success)}
+.toast-error{background:var(--danger)}
 @keyframes slideUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
-.loading{text-align:center;padding:40px;color:var(--muted)}.empty{text-align:center;padding:40px;color:var(--muted);font-size:14px}
-.autoban-hero{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:12px}.autoban-hero h1{margin-bottom:6px}.autoban-hero p{color:var(--muted);font-size:13px}.autoban-hero-actions{display:flex;gap:8px;flex-wrap:wrap}.autoban-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}.autoban-stat{background:#fff;border:1px solid var(--border);border-left:3px solid var(--primary);padding:10px 12px;border-radius:var(--radius)}.autoban-stat .value{font-size:20px;font-weight:700}.autoban-stat .label{font-size:12px;color:var(--muted);margin-bottom:4px}.autoban-policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px;align-items:start}.autoban-card{margin-bottom:10px}.autoban-card h3{font-size:15px;margin-bottom:3px}.autoban-card .hint{color:var(--muted);font-size:12px;line-height:1.45;margin-bottom:8px}.autoban-switches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.autoban-switch{display:flex;gap:6px;align-items:flex-start;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:#fbfcfe;font-size:12px}.autoban-switch input{width:auto;margin-top:2px}.autoban-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.autoban-fields .form-group{margin-bottom:0}.autoban-fields .wide{grid-column:span 2}.autoban-jails-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}.autoban-jail-list{display:grid;gap:8px}.autoban-jail-row{display:grid;grid-template-columns:26px minmax(140px,1fr) minmax(120px,1fr) 90px 90px 90px;gap:8px;align-items:center;padding:9px;background:#f8fafc;border:1px solid var(--border);border-radius:6px}.autoban-jail-row input{padding:6px 8px}.autoban-resource-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}.autoban-resource-columns .autoban-card{min-width:0}.autoban-resource-columns .autoban-jails-toolbar{align-items:flex-start}.autoban-resource-columns .autoban-jails-toolbar>div{min-width:0}.autoban-resource-columns .autoban-jails-toolbar h3{white-space:nowrap}.autoban-resource-columns .autoban-jails-toolbar .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.autoban-resource-columns .autoban-resource-item{padding:7px 8px}.autoban-resource-columns .autoban-resource-actions{gap:3px}.autoban-resource-columns .autoban-resource-actions .btn{padding:3px 7px;font-size:11px}@media(max-width:900px){.autoban-resource-columns{grid-template-columns:1fr}.autoban-resource-columns .autoban-jails-toolbar .hint{white-space:normal;overflow:visible}}.autoban-resource-list{display:grid;gap:5px}.autoban-resource-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:#fff}.autoban-resource-meta{min-width:0}.autoban-resource-meta strong{display:block;font-size:13px;overflow-wrap:anywhere}.autoban-resource-meta small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.autoban-resource-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}.autoban-resource-actions .btn{white-space:nowrap}.autoban-editor{border-left:3px solid var(--primary);padding-left:14px}.autoban-editor h4{margin-bottom:10px}.autoban-editor textarea{min-height:90px;font-family:monospace;font-size:12px}.autoban-inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.autoban-dependency{font-size:12px;padding:9px;background:#f8fafc;border:1px solid var(--border);border-radius:6px;margin:10px 0}.autoban-dependency code{font-size:11px}@media(max-width:900px){.autoban-resource-layout{grid-template-columns:1fr}}.autoban-advanced{border-top:1px solid var(--border);padding-top:12px}.autoban-advanced>summary{cursor:pointer;font-size:13px;font-weight:600}.autoban-advanced>summary::after{content:'通常无需展开';float:right;color:var(--muted);font-size:11px;font-weight:400}.autoban-subsection{border-top:1px solid var(--border);padding-top:10px;margin-top:12px}.autoban-subsection summary{cursor:pointer;font-size:12px;font-weight:600}.autoban-subsection .hint{margin-top:8px}.autoban-status{min-height:100px;max-height:220px;overflow:auto;resize:vertical;max-width:100%;width:100%;box-sizing:border-box}.autoban-manual{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:8px;align-items:end}.autoban-manual .form-group{margin-bottom:0}.autoban-manual .btn{height:34px;min-width:72px;white-space:nowrap}.autoban-secondary{background:var(--border)}.autoban-danger-note{color:var(--danger);font-size:12px}.autoban-muted{color:var(--muted);font-size:12px}@media(max-width:900px){.autoban-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.autoban-policy-grid{grid-template-columns:1fr}.autoban-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.autoban-switches{grid-template-columns:1fr 1fr}.autoban-jail-row{grid-template-columns:26px minmax(120px,1fr) minmax(110px,1fr) 80px 80px 80px;overflow-x:auto}}@media(max-width:600px){.autoban-hero{display:block}.autoban-hero-actions{margin-top:12px}.autoban-summary-grid,.autoban-fields,.autoban-switches{grid-template-columns:1fr}.autoban-fields .wide{grid-column:auto}.autoban-jail-row{grid-template-columns:26px 150px 130px 80px 80px 80px;min-width:610px}.autoban-manual{grid-template-columns:1fr}.autoban-hero-actions .btn{flex:1}}
-@media(max-width:900px){.main{padding:16px}.dashboard-top{grid-template-columns:1fr}.dashboard-map{height:460px;min-height:460px}.dashboard-grid{grid-template-columns:1fr}.geo-controls{grid-template-columns:1fr 1fr}.geo-controls .form-group:last-child{grid-column:1/-1}}
-@media(max-width:600px){body{display:block}.sidebar{width:100%;display:flex;overflow-x:auto;padding:0;border-right:0;border-bottom:1px solid var(--border)}.sidebar h2{display:none}.sidebar a{border-left:0;border-bottom:3px solid transparent;padding:11px 12px}.sidebar a:hover,.sidebar a.active{border-left-color:transparent;border-bottom-color:var(--primary)}.main{max-height:none}.flex{align-items:flex-start;gap:12px;flex-wrap:wrap}.geo-controls{grid-template-columns:1fr}.geo-controls .form-group:last-child{grid-column:auto}.dashboard-map{height:360px;min-height:360px}}
-/* minimal-ui-decider: restrained WAF operations workspace */
-:root{--bg:#f0f2f7;--surface:#fff;--surface-muted:#f7f9fb;--border:#dbe5e8;--text:#0b1220;--muted:#58636d;--primary:#199c98;--primary-hover:#187e87;--danger:#c43d4b;--success:#17885f;--warning:#9a6a19;--shadow:0 2px 10px rgba(11,18,32,.06);--radius:10px}
-body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);letter-spacing:.005em}
-.sidebar{width:220px;background:#0b1220;color:#dce8ec;border:0;padding:18px 10px;box-shadow:4px 0 18px rgba(11,18,32,.08)}
-.sidebar h2{padding:4px 12px 22px;margin:0 0 12px;border:0;color:#fff;font-size:16px}.sidebar a{margin:3px 0;padding:11px 20px;border:0;border-radius:8px;color:#aebdc4;font-size:13px;transition:background .15s,color .15s}.sidebar a:hover,.sidebar a.active{color:#fff;background:rgba(25,156,152,.2);border:0}.sidebar a.active::before{content:"";display:inline-block;width:3px;height:16px;margin-right:8px;vertical-align:-3px;border-radius:3px;background:#54c6bd}
-.main{padding:30px 34px;max-width:1600px;background:var(--bg)}h1{font-size:24px;line-height:1.25;font-weight:700;color:var(--text);margin:0 0 22px;letter-spacing:-.02em}h1::after{content:"";display:block;width:30px;height:3px;margin-top:9px;border-radius:3px;background:var(--primary)}
-.card,.autoban-stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}.card{padding:20px}.autoban-stat{border-left:3px solid var(--primary)}.card .label,.autoban-stat .label{color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.05em}.card .value{color:var(--text);font-size:26px}.card .sub,.hint,.autoban-muted{color:var(--muted)}
-.dashboard-top{grid-template-columns:minmax(0,1.6fr) minmax(330px,.8fr);gap:18px}.dashboard-map{border-color:var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}.dashboard-side{gap:14px}.dashboard-stats{gap:12px}.dashboard-stats .card{padding:16px}.dashboard-recent{margin-top:18px}.dashboard-grid,.autoban-policy-grid{gap:18px}.section-title{font-size:15px;font-weight:700;color:var(--text)}
-table{border-collapse:separate;border-spacing:0}th,td{border-bottom:1px solid #e8eef0;padding:12px 14px}th{background:var(--surface-muted);color:var(--muted);font-size:11px;letter-spacing:.04em}tr:last-child td{border-bottom:0}tr:hover td{background:#f8fcfc}
-input,select,textarea{border:1px solid #cbd9dc;border-radius:7px;background:#fff;color:var(--text);min-height:36px;transition:border .15s,box-shadow .15s}input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(25,156,152,.12)}textarea{resize:vertical;max-width:100%}.form-group label{color:var(--text);font-size:12px;font-weight:650}.btn{border-radius:7px;min-height:36px;padding:8px 14px;font-size:12px}.btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{background:var(--primary-hover);opacity:1}.btn-danger{background:var(--danger);color:#fff}.btn-sm{min-height:32px;padding:6px 11px}.autoban-secondary{background:#e7edef;color:var(--text)}
-.badge{border-radius:999px;padding:4px 9px;font-size:11px}.badge-success{background:#e0f3eb;color:#14734f}.badge-danger{background:#fae5e8;color:#a3293a}.badge-warn{background:#f8eed9;color:#805816}.toggle{box-shadow:inset 0 0 0 1px rgba(11,18,32,.08)}.modal-overlay{background:rgba(11,18,32,.55);backdrop-filter:blur(2px)}.modal{border:0;border-radius:12px;box-shadow:0 18px 60px rgba(11,18,32,.22);padding:24px}pre{background:#f5f8f9;border:1px solid var(--border);color:#24333b}.toast{border-radius:8px;box-shadow:0 8px 24px rgba(11,18,32,.18)}.autoban-hero{align-items:center}.autoban-hero p{max-width:720px}.autoban-summary-grid{gap:12px}.autoban-card{margin-bottom:12px}.autoban-card h3{font-size:15px}.autoban-resource-item{border-color:var(--border);border-radius:8px}.autoban-resource-item:hover{border-color:#9dceca;background:#fbfefe}.autoban-editor{border-left-color:var(--primary)}
-@media(max-width:900px){.sidebar{width:190px}.main{padding:22px}.dashboard-top{grid-template-columns:1fr}.dashboard-map{height:420px;min-height:420px}}@media(max-width:600px){body{background:var(--bg)}.sidebar{height:auto;background:#0b1220;padding:7px 8px;box-shadow:none}.sidebar a{padding:10px 11px}.sidebar a.active::before{display:none}.sidebar a.active{border-bottom:2px solid #54c6bd;background:rgba(25,156,152,.16)}.main{padding:20px 14px}h1{font-size:21px}.card{padding:15px}.dashboard-map{height:330px;min-height:330px}.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-stats .card .value{font-size:20px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
-
-
-/* Layout corrections: viewport scrolling + light responsive navigation */
+.loading{text-align:center;padding:40px;color:var(--muted)}
+.empty{text-align:center;padding:40px;color:var(--muted);font-size:14px}
+.autoban-hero{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:12px}
+.autoban-hero h1{margin-bottom:6px}
+.autoban-hero p{color:var(--muted);font-size:13px}
+.autoban-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+.autoban-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.autoban-stat{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--primary);padding:10px 12px;border-radius:var(--radius)}
+.autoban-stat .value{font-size:20px;font-weight:700}
+.autoban-stat .label{font-size:12px;color:var(--muted);margin-bottom:4px}
+.autoban-policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px;align-items:start}
+.autoban-card{margin-bottom:10px}
+.autoban-card h3{font-size:15px;margin-bottom:3px}
+.autoban-card .hint{color:var(--muted);font-size:12px;line-height:1.45;margin-bottom:8px}
+.autoban-switches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.autoban-switch{display:flex;gap:6px;align-items:flex-start;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:var(--alt);font-size:12px}
+.autoban-switch input{width:auto;margin-top:2px}
+.autoban-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.autoban-fields .form-group{margin-bottom:0}
+.autoban-fields .wide{grid-column:span 2}
+.autoban-jails-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.autoban-jail-list{display:grid;gap:8px}
+.autoban-jail-row{display:grid;grid-template-columns:26px minmax(140px,1fr) minmax(120px,1fr) 90px 90px 90px;gap:8px;align-items:center;padding:9px;background:var(--alt);border:1px solid var(--border);border-radius:6px}
+.autoban-jail-row input{padding:6px 8px}
+.autoban-resource-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+.autoban-resource-columns .autoban-card{min-width:0}
+.autoban-resource-columns .autoban-jails-toolbar{align-items:flex-start}
+.autoban-resource-columns .autoban-jails-toolbar>div{min-width:0}
+.autoban-resource-columns .autoban-jails-toolbar h3{white-space:nowrap}
+.autoban-resource-columns .autoban-jails-toolbar .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.autoban-resource-columns .autoban-resource-item{padding:7px 8px}
+.autoban-resource-columns .autoban-resource-actions{gap:3px}
+.autoban-resource-columns .autoban-resource-actions .btn{padding:3px 7px;font-size:11px}
+@media(max-width:900px){.autoban-resource-columns{grid-template-columns:1fr}.autoban-resource-columns .autoban-jails-toolbar .hint{white-space:normal;overflow:visible}}
+.autoban-resource-list{display:grid;gap:5px}
+.autoban-resource-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+.autoban-resource-meta{min-width:0}
+.autoban-resource-meta strong{display:block;font-size:13px;overflow-wrap:anywhere}
+.autoban-resource-meta small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+.autoban-resource-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.autoban-resource-actions .btn{white-space:nowrap}
+.autoban-editor{border-left:3px solid var(--primary);padding-left:14px}
+.autoban-editor h4{margin-bottom:10px}
+.autoban-editor textarea{min-height:90px;font-family:monospace;font-size:12px}
+.autoban-inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.autoban-dependency{font-size:12px;padding:9px;background:var(--alt);border:1px solid var(--border);border-radius:6px;margin:10px 0}
+.autoban-dependency code{font-size:11px}
+@media(max-width:900px){.autoban-resource-layout{grid-template-columns:1fr}}
+.autoban-advanced{border-top:1px solid var(--border);padding-top:12px}
+.autoban-advanced>summary{cursor:pointer;font-size:13px;font-weight:600}
+.autoban-advanced>summary::after{content:'通常无需展开';float:right;color:var(--muted);font-size:11px;font-weight:400}
+.autoban-subsection{border-top:1px solid var(--border);padding-top:10px;margin-top:12px}
+.autoban-subsection summary{cursor:pointer;font-size:12px;font-weight:600}
+.autoban-subsection .hint{margin-top:8px}
+.autoban-status{min-height:100px;max-height:220px;overflow:auto;resize:vertical;max-width:100%;width:100%;box-sizing:border-box}
+.autoban-manual{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:8px;align-items:end}
+.autoban-manual .form-group{margin-bottom:0}
+.autoban-manual .btn{height:34px;min-width:72px;white-space:nowrap}
+.autoban-secondary{background:var(--border)}
+.autoban-danger-note{color:var(--danger);font-size:12px}
+.autoban-muted{color:var(--muted);font-size:12px}
+@media(max-width:900px){.autoban-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.autoban-policy-grid{grid-template-columns:1fr}.autoban-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.autoban-switches{grid-template-columns:1fr 1fr}.autoban-jail-row{grid-template-columns:26px minmax(120px,1fr) minmax(110px,1fr) 80px 80px 80px;overflow-x:auto}}
+@media(max-width:600px){.autoban-hero{display:block}.autoban-hero-actions{margin-top:12px}.autoban-summary-grid,.autoban-fields,.autoban-switches{grid-template-columns:1fr}.autoban-fields .wide{grid-column:auto}.autoban-jail-row{grid-template-columns:26px 150px 130px 80px 80px 80px;min-width:610px}.autoban-manual{grid-template-columns:1fr}.autoban-hero-actions .btn{flex:1}}
+@media(max-width:900px){.dashboard-top{grid-template-columns:1fr}.dashboard-map{height:460px;min-height:460px}.dashboard-grid{grid-template-columns:1fr}.geo-controls{grid-template-columns:1fr 1fr}.geo-controls .form-group:last-child{grid-column:1/-1}}
+@media(max-width:600px){.flex{align-items:flex-start;gap:12px;flex-wrap:wrap}.geo-controls{grid-template-columns:1fr}.geo-controls .form-group:last-child{grid-column:auto}.dashboard-map{height:360px;min-height:360px}}
+h1::after{content:"";display:block;width:30px;height:3px;margin-top:9px;border-radius:3px;background:var(--primary)}
+.autoban-stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.autoban-stat{border-left:3px solid var(--primary)}
+.card .label,.autoban-stat .label{color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.05em}
+.card .value{color:var(--text);font-size:26px}
+.card .sub,.hint,.autoban-muted{color:var(--muted)}
+.dashboard-top{grid-template-columns:minmax(0,1.6fr) minmax(330px,.8fr);gap:18px}
+.dashboard-map{border-color:var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.dashboard-side{gap:14px}
+.dashboard-stats{gap:12px}
+.dashboard-stats .card{padding:16px}
+.dashboard-recent{margin-top:18px}
+.dashboard-grid,.autoban-policy-grid{gap:18px}
+.section-title{font-size:15px;font-weight:700;color:var(--text)}
+tr:last-child td{border-bottom:0}
+.autoban-secondary{background:var(--alt);color:var(--text)}
+.toggle{box-shadow:inset 0 0 0 1px rgba(11,18,32,.08)}
+.modal-overlay{background:rgba(11,18,32,.55);backdrop-filter:blur(2px)}
+.modal{border:0;border-radius:12px;box-shadow:0 18px 60px rgba(11,18,32,.22);padding:24px}
+pre{background:var(--alt);border:1px solid var(--border);color:var(--ink)}
+.toast{border-radius:8px;box-shadow:0 8px 24px rgba(11,18,32,.18)}
+.autoban-hero{align-items:center}
+.autoban-hero p{max-width:720px}
+.autoban-summary-grid{gap:12px}
+.autoban-card{margin-bottom:12px}
+.autoban-card h3{font-size:15px}
+.autoban-resource-item{border-color:var(--border);border-radius:8px}
+.autoban-resource-item:hover{border-color:var(--line);background:var(--alt)}
+.autoban-editor{border-left-color:var(--primary)}
+@media(max-width:900px){.dashboard-top{grid-template-columns:1fr}.dashboard-map{height:420px;min-height:420px}}
+@media(max-width:600px){.dashboard-map{height:330px;min-height:330px}.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-stats .card .value{font-size:20px}}
+@media(prefers-reduced-motion:reduce){*::before,*::after{transition:none!important;animation:none!important}}
 html{min-height:100%;background:var(--bg)}
-body{min-height:100vh;overflow-x:hidden;align-items:stretch}
-.sidebar{position:sticky;top:0;height:100vh;align-self:flex-start;width:220px;flex:0 0 220px;max-width:220px;background:var(--bg);color:var(--text);border-right:1px solid var(--border);box-shadow:none;font-size:14px}
-.sidebar h2{color:var(--text);border-bottom:1px solid var(--border)}
-.sidebar a{color:var(--muted);font-size:14px;padding:11px 20px}
-.sidebar a:hover,.sidebar a.active{color:var(--text);background:rgba(25,156,152,.12)}
-.sidebar a.active::before{background:var(--primary)}
-.main{flex:1 1 auto;width:auto;max-width:none;max-height:none;overflow:visible;min-width:0}
-@media(max-width:900px) and (min-width:601px){.sidebar{width:200px;flex-basis:200px;max-width:200px}.main{width:auto}}
-@media(max-width:600px){
-  html,body{width:100%;max-width:100%;overflow-x:hidden}
-  body{display:block}
-  .sidebar{position:relative;top:auto;width:100%;max-width:100%;flex:none;height:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;padding:8px;gap:6px;background:var(--bg);border-right:0;border-bottom:1px solid var(--border);font-size:14px}
-  .sidebar h2{display:none}
-  .sidebar a{display:flex;align-items:center;justify-content:center;min-width:0;margin:0;padding:10px 5px;border:1px solid transparent;border-radius:7px;text-align:center;font-size:14px;line-height:1.25;white-space:normal}
-  .sidebar a:hover,.sidebar a.active{border-color:#9dceca;border-bottom-color:#9dceca;background:rgba(25,156,152,.12);color:var(--text)}
-  .node-switch{grid-column:1/-1;margin:4px 0 0;padding-top:6px}
-  .node-list{gap:4px}
-  .node-item{padding:8px 10px}
-  .main{display:block;width:100%;max-width:100%;flex:none;max-height:none;overflow:visible;padding:16px 12px}
-  .dashboard-top,.dashboard-grid,.cards,.autoban-policy-grid,.autoban-fields,.autoban-resource-columns,.nodes-setup-grid,.autoban-tools-grid{grid-template-columns:1fr;min-width:0}
-  .table-scroll{max-width:100%;overflow-x:auto}
-}
-
-@media(max-width:600px){
-  .autoban-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}
-  .autoban-stat{min-width:0}
-}
-
-@media(max-width:600px){
-  .dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}
-  .dashboard-stats .card{min-width:0}
-}
-
+@media(max-width:600px){html{width:100%;max-width:100%;overflow-x:hidden}.dashboard-top,.dashboard-grid,.cards,.autoban-policy-grid,.autoban-fields,.autoban-resource-columns,.nodes-setup-grid,.autoban-tools-grid{grid-template-columns:1fr;min-width:0}.table-scroll{max-width:100%;overflow-x:auto}}
+@media(max-width:600px){.autoban-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}.autoban-stat{min-width:0}}
+@media(max-width:600px){.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}.dashboard-stats .card{min-width:0}}
 .autoban-switch{align-items:center}
-.autoban-switch input,
-input#abEnabled{
+.autoban-switch input,input#abEnabled{
   min-height:0;
   height:auto;
   width:auto;
@@ -126,7 +589,6 @@ input#abEnabled{
   background:transparent;
   align-self:center;
 }
-
 .autoban-simple{display:grid;gap:10px}
 .autoban-simple-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;align-items:start}
 .autoban-simple-protect,.autoban-simple-preset{min-width:0}
@@ -136,28 +598,15 @@ input#abEnabled{
 .autoban-presets{display:flex;gap:8px;flex-wrap:wrap}
 .autoban-presets .btn{min-width:64px}
 .ab-detected-logpaths{overflow-wrap:anywhere;word-break:break-all;white-space:normal;max-width:100%;min-width:0}
-.node-switch{margin:12px 10px 0;padding-top:10px;border-top:1px solid var(--border)}
-.node-switch .node-switch-label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-.node-list{display:flex;flex-direction:column;gap:4px}
-.node-item{display:block;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#fff;cursor:pointer;color:var(--text)}
-.node-item .name{display:block;font-size:13px;font-weight:650;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;white-space:normal}
-.node-item .meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:3px;line-height:1.3}
-.node-item .node-dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;background:#98a2ad}
-.node-item .node-dot.online{background:var(--success)}
-.node-item .node-dot.auth{background:var(--danger)}
-.node-item .node-dot.offline,.node-item .node-dot.unknown{background:#98a2ad}
-.node-item.active{border-color:var(--primary);background:rgba(25,156,152,.12)}
-.node-item.offline .name{color:var(--muted)}
-.scope-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-6px 0 18px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:#fff}
+.scope-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-6px 0 18px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
 .scope-bar .scope-label{font-size:12px;color:var(--muted);white-space:nowrap}
 .scope-bar .scope-name{font-size:14px;font-weight:700}
 .scope-bar .scope-note{font-size:12px;color:var(--muted)}
 .scope-bar.local{border-left:3px solid var(--primary)}
-.scope-bar.remote{border-left:3px solid #9b8468}
-.scope-bar.console{border-left:3px solid var(--primary);background:#f7fbfb}
+.scope-bar.remote{border-left:3px solid var(--blue)}
+.scope-bar.console{border-left:3px solid var(--primary);background:var(--alt)}
 .node-kind{display:inline-block;margin-left:6px}
 .node-status-note{color:var(--muted);font-size:12px;margin-top:4px}
-.sidebar-nav{display:contents}
 .nodes-setup-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:12px;margin-top:12px;align-items:start}
 .nodes-setup-grid>.card{margin:0;min-width:0;padding:14px}
 .nodes-setup-grid .section-title{margin-bottom:6px}
@@ -178,47 +627,174 @@ input#abEnabled{
 #abAdvanced>summary{cursor:pointer;font-size:14px;font-weight:700;color:var(--text);padding:10px 0}
 @media(max-width:600px){.autoban-simple-controls{grid-template-columns:1fr}.autoban-presets .btn{flex:1}}
 @media(max-width:600px){.nodes-setup-grid,.autoban-tools-grid{grid-template-columns:1fr}}
+
+/* ===== waf-panel console pages on the KNS shell ===== */
+html{--card:var(--surface);--border:var(--line);--text:var(--ink);--primary:var(--blue);--primary-hover:var(--blue-hover);--danger:var(--red);--success:var(--green);--warning:var(--amber);--surface-muted:var(--alt);--shadow:0 6px 25px rgba(34,46,77,.06)}
+.content > #main{display:block}
+button.btn{background:var(--surface);border-color:var(--line);color:var(--ink-2)}
+button.btn:hover{background:var(--hover);border-color:var(--line);color:var(--ink)}
+button.btn.btn-primary{background:var(--blue-solid);border-color:var(--blue-solid);color:#fff}
+button.btn.btn-primary:hover{background:var(--blue-solid-hover);border-color:var(--blue-solid-hover);color:#fff}
+button.btn.btn-danger{background:var(--surface);border-color:var(--line);color:var(--red)}
+button.btn.btn-danger:hover{background:var(--red-soft);border-color:var(--red);color:var(--red)}
+button.btn.btn-sm{min-height:30px;padding:4px 10px;font-size:11.5px;border-radius:8px}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:7px;font-size:11px;font-weight:750;white-space:nowrap;background:var(--alt);color:var(--muted)}
+.badge-success{background:var(--green-soft);color:var(--green)}.badge-warn{background:var(--amber-soft);color:var(--amber)}.badge-danger{background:var(--red-soft);color:var(--red)}
+.form-group{margin:0 0 14px}.form-group label{display:block;margin-bottom:5px;font-size:12.5px;color:var(--ink-2);font-weight:650}
+.form-group input,.form-group select,.form-group textarea{margin-top:0}
+.hint{color:var(--muted);font-size:12px;line-height:1.55}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.flex{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.section-title{font-size:15px;margin:0 0 10px}
+.table-scroll{overflow:auto;border:1px solid var(--line);border-radius:12px;max-width:100%}
+.table-scroll table{min-width:560px}
+.card table{min-width:0}
+.card .table-scroll table{min-width:560px}
+tr:hover td{background:var(--hover)}
+td.act-cell{white-space:nowrap}td.act-cell .btn{margin:0 4px 4px 0}
+.loading,.empty{text-align:center;padding:36px 12px;color:var(--muted);font-size:13px}
+.node-status-note{margin-top:4px;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.node-picker{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.node-picker select{margin:0;min-height:32px;padding:3px 8px;width:auto;min-width:190px;max-width:260px;font-size:12px}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.banner{padding:10px 14px;border-radius:10px;border:1px solid var(--line);margin:0 0 14px;font-size:12.5px;line-height:1.6;background:var(--alt);color:var(--ink-2)}
+.banner.warn{background:var(--amber-soft);color:var(--amber);border-color:transparent}.banner.danger{background:var(--red-soft);color:var(--red);border-color:transparent}.banner.ok{background:var(--green-soft);color:var(--green);border-color:transparent}
+.steps{display:flex;gap:8px;list-style:none;margin:0 0 18px;padding:0;flex-wrap:wrap}
+.steps li{display:inline-flex;align-items:center;gap:8px;padding:6px 13px 6px 7px;border-radius:999px;background:var(--alt);color:var(--muted);font-size:12px;font-weight:700}
+.steps li b{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--surface);font-size:11px}
+.steps li.active{background:var(--blue-soft);color:var(--blue)}.steps li.done{background:var(--green-soft);color:var(--green)}
+.machine-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.machine-opt{display:block;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface);cursor:pointer;min-width:0}
+.machine-opt:hover{background:var(--hover)}
+.machine-opt:has(input:checked){border-color:var(--blue);background:var(--blue-soft)}
+.machine-opt.off{opacity:.55;cursor:not-allowed}
+.machine-opt input{position:absolute;opacity:0;pointer-events:none}
+.machine-opt strong{margin-right:6px}
+.req-list{margin:0 0 12px;padding-left:18px;font-size:12.5px;color:var(--ink-2);line-height:1.8}
+.stage-list{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:8px}
+.stage-list li{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:13px;color:var(--muted)}
+.stage-list li.done{color:var(--green);background:var(--green-soft);border-color:transparent}.stage-list li.now{color:var(--blue);background:var(--blue-soft);border-color:transparent}.stage-list li.bad{color:var(--red);background:var(--red-soft);border-color:transparent}
+.stage-list li b{width:18px;text-align:center}
+.job-msg{font-size:12px;color:var(--muted);overflow-wrap:anywhere;max-width:520px}
+.modal-backdrop{position:fixed;inset:0;background:rgba(10,16,28,.5);display:grid;place-items:center;z-index:3000;padding:16px}
+.modal{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px 24px;max-width:480px;width:100%;box-shadow:var(--shadow);color:var(--ink)}
+.modal h3{margin:0 0 10px;font-size:16px}.modal-body{font-size:13px;line-height:1.7;color:var(--ink-2)}.modal-check{display:block;margin-top:14px;font-size:13px}
+.autoban-hero h1{display:none}
+.nodes-table td:first-child{white-space:nowrap}
+.nodes-table td:nth-child(2) code{white-space:nowrap;overflow-wrap:normal}
+.nodes-table td:nth-child(3){min-width:150px;max-width:300px}
+.nodes-table td.act-cell{width:1%;white-space:nowrap}
+.btn-row{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
+.node-status-note,.job-msg,.scope-bar .scope-note{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+.scope-bar.remote{border-left:3px solid var(--blue)}
+.dashboard-map{background:var(--alt);height:440px}
+.form-group .hint{margin-top:5px}
+.grid-2 h3{margin-top:0}
+.wiz-actions{margin-top:6px}
+#toast{position:fixed;right:24px;bottom:24px;z-index:3100}
+@media (max-width:820px){.grid-2{grid-template-columns:1fr}.node-picker select{min-width:140px}}
 </style>
+<script>
+(function () {
+  function readSession(k) { try { return window.sessionStorage.getItem(k); } catch (_) { return null; } }
+  function readLocal(k) { try { return window.localStorage.getItem(k); } catch (_) { return null; } }
+  function systemTheme() { try { return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch (_) { return "light"; } }
+  function hostTheme() {
+    try {
+      const parentWin = window.parent && window.parent !== window ? window.parent : null;
+      const root = parentWin && parentWin.document && parentWin.document.documentElement;
+      if (root) {
+        const theme = String(root.getAttribute("data-theme") || root.getAttribute("data-appearance") || "").toLowerCase();
+        if (root.classList.contains("dark") || theme === "dark") return "dark";
+        if (root.classList.contains("light") || theme === "light") return "light";
+        const scheme = String((parentWin.getComputedStyle(root).colorScheme || "")).toLowerCase();
+        if (scheme.includes("dark") && !scheme.includes("light")) return "dark";
+        if (scheme.includes("light") && !scheme.includes("dark")) return "light";
+      }
+    } catch (_) {}
+    const stored = readLocal("appearance");
+    if (stored === "dark" || stored === "light") return stored;
+    return systemTheme();
+  }
+  const preview = readSession("waf-preview-appearance");
+  const theme = preview === "dark" || preview === "light" ? preview : hostTheme();
+  document.documentElement.dataset.wafTheme = theme;
+  document.documentElement.style.colorScheme = theme;
+  let embed = true;
+  try { const params = new URLSearchParams(window.location.search); embed = params.has("embed") ? params.get("embed") !== "0" : window.self !== window.top; } catch (_) { embed = false; }
+  document.documentElement.dataset.wafEmbed = embed ? "1" : "0";
+})();
+</script>
 </head>
 <body>
-<nav class="sidebar">
-  <h2>WAF 总控</h2>
-  <a class="nav-link active" data-page="nodes" onclick="nav('nodes')">节点</a>
-  <a class="nav-link" data-page="dashboard" onclick="nav('dashboard')">仪表盘</a>
-  <a class="nav-link" data-page="logs" onclick="nav('logs')">攻击日志</a>
-  <a class="nav-link" data-page="bans" onclick="nav('bans')">封禁管理</a>
-  <a class="nav-link" data-page="autoban" onclick="nav('autoban')">自动封禁</a>
-  <a class="nav-link" data-page="pages" onclick="nav('pages')">拦截页面</a>
-  <div class="node-switch">
-    <div class="node-switch-label">正在管理</div>
-    <div id="nodeList" class="node-list"></div>
+<aside class="sidebar" aria-label="WAF 主导航">
+  <div class="brand"><div class="logo" aria-hidden="true">W</div><div><div class="brand-name">WAF</div><div class="brand-sub">防护工作台</div></div></div>
+  <div class="nav-label">工作台</div>
+  <nav class="tabs nav" aria-label="WAF 管理区">
+    <button class="tab active" type="button" data-page="nodes" aria-label="节点与安装"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg><span class="txt">节点与安装</span></button>
+    <button class="tab" type="button" data-page="dashboard" aria-label="仪表盘"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="txt">仪表盘</span></button>
+    <button class="tab" type="button" data-page="logs" aria-label="攻击日志"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l4 4v14H4V3h4zM8 3v5h8V3M8 13h8M8 17h5"/></svg><span class="txt">攻击日志</span></button>
+    <button class="tab" type="button" data-page="bans" aria-label="封禁管理"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg><span class="txt">封禁管理</span></button>
+    <button class="tab" type="button" data-page="autoban" aria-label="自动封禁"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/></svg><span class="txt">自动封禁</span></button>
+    <button class="tab" type="button" data-page="pages" aria-label="拦截页面"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="txt">拦截页面</span></button>
+    <button class="tab" type="button" data-page="jobs" aria-label="操作记录"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="txt">操作记录</span></button>
+    <button class="tab" type="button" data-page="plugin" aria-label="插件与安全"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span class="txt">插件与安全</span></button>
+  </nav>
+  <div class="nav-spacer"></div>
+  <div class="sidebar-foot"><div class="foot-label"><span class="dot"></span>Komari WAF</div><div class="foot-desc" id="sidebarVersion">正在读取版本…</div></div>
+</aside>
+<main class="main">
+  <header class="topbar">
+    <div class="crumb"><strong>WAF</strong><span>/</span><span id="crumbCurrent">节点与安装</span></div>
+    <div class="top-actions">
+      <label class="node-picker">正在管理<select id="nodePicker" aria-label="选择要管理的机器"><option value="">加载中…</option></select></label>
+      <span class="theme-state" id="themeState">跟随 Komari</span>
+      <div class="seg" id="themeSwitch" role="group" aria-label="页面外观">
+        <button type="button" data-theme-choice="auto" aria-pressed="true">跟随</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">亮色</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">暗色</button>
+      </div>
+    </div>
+  </header>
+  <div class="content">
+    <header class="page-head">
+      <div>
+        <div class="eyebrow">Komari · WAF</div>
+        <h1 id="pageTitle">节点与安装</h1>
+        <p class="lead" id="pageLead"></p>
+      </div>
+    </header>
+    <div id="main"></div>
   </div>
-</nav>
-<main class="main" id="main"></main>
+</main>
 <div id="toast"></div>
 <script src="./leaflet.js"></script>
 <script>
+
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
 const API_BASE='/api/waf/admin';
-const api=async(action,opt={})=>{
-  const method=(opt.method||'GET').toUpperCase();
-  const init={credentials:'same-origin',cache:'no-store'};
-  const jsonInit=(body)=>{init.method='POST';init.headers={'Content-Type':'application/json'};init.body=JSON.stringify(body)};
-  let url;
-  if(action==='nodes'){url=API_BASE+'/nodes'+(opt.params?'?'+new URLSearchParams(opt.params):'');if(method==='POST')jsonInit(opt.body||{})}
-  else if(action==='nodes/delete'){url=API_BASE+'/nodes/delete';jsonInit(opt.body||{})}
-  else if(method==='GET'){url=API_BASE+'/agent?'+new URLSearchParams(Object.assign({},opt.params||{},{node:_nodesCache.current_id,action}))}
-  else{url=API_BASE+'/agent';jsonInit({node:_nodesCache.current_id,action,body:opt.body||{}})}
+async function http(url,init){
   try{
-    const r=await fetch(url,init);
+    const r=await fetch(url,Object.assign({credentials:'same-origin',cache:'no-store'},init||{}));
     const j=await r.json().catch(()=>({error:true,message:'HTTP '+r.status}));
-    if(j&&j.code==='admin_required'){toast('需要 Komari 管理员权限','error')}
+    if(j&&j.code==='admin_required')toast('需要 Komari 管理员权限','error');
     return j;
   }catch(e){return {error:true,message:String(e&&e.message||e)}}
+}
+const getJson=(path,params)=>http(API_BASE+path+(params?'?'+new URLSearchParams(params):''));
+const postJson=(path,body)=>http(API_BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+const api=async(action,opt={})=>{
+  if(action==='nodes')return getJson('/nodes',opt.params);
+  const method=(opt.method||'GET').toUpperCase();
+  if(method==='GET')return getJson('/agent',Object.assign({},opt.params||{},{node:_nodesCache.current_id,action}));
+  return postJson('/agent',{node:_nodesCache.current_id,action,body:opt.body||{}});
 };
 function toast(msg,type='success'){const t=document.createElement('div');t.className='toast toast-'+type;t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000)}
 let _nodesCache={current_id:'',nodes:[]},_currentPage='nodes',_navSeq=0;
-const PAGE_TITLES={nodes:'节点',dashboard:'仪表盘',logs:'攻击日志',bans:'封禁管理',autoban:'自动封禁',pages:'拦截页面'};
+const PAGES=['nodes','dashboard','logs','bans','autoban','pages','jobs','plugin'];
+const NODE_FREE=['nodes','jobs','plugin'];
+const PAGE_TITLES={nodes:'节点与安装',dashboard:'仪表盘',logs:'攻击日志',bans:'封禁管理',autoban:'自动封禁',pages:'拦截页面',jobs:'操作记录',plugin:'插件与安全'};
+const PAGE_LEADS={nodes:'用 Komari 里的机器安装 waf-panel Agent；已安装的可以升级、卸载，或切换为当前管理对象。',dashboard:'当前机器的 WAF 拦截概览。',logs:'当前机器的攻击日志与溯源。',bans:'IP 黑白名单、ASN 与地区封禁。',autoban:'反复攻击的 IP 会被 fail2ban 暂时封禁。',pages:'WAF 拦截时返回的页面。',jobs:'最近的安装、升级、卸载任务。',plugin:'插件更新、连接安全与自检。'};
 function showPageLoading(title){setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><div class="loading">加载中…</div></div>`)}
 function navRequestAlive(seq){return seq===_navSeq}
 function currentNode(){return (_nodesCache.nodes||[]).find(n=>n.id===_nodesCache.current_id)||{id:'',name:'未选择',kind:'remote',online:false,status:'unknown',url:''}}
@@ -229,13 +805,13 @@ function retryCurrentNode(){loadNodes({probe:true}).then(()=>nav(_currentPage))}
 function nodeKindLabel(n){return 'Agent'}
 function nodeStatusText(n, compact){
   const status=n.status||(n.online?'online':'offline');
-  const full={online:'连接正常',auth:'Token 无效',offline:'无法连接',unknown:'未检测'};
-  const short={online:'连接正常',auth:'Token 无效',offline:'离线',unknown:'未检测'};
+  const full={online:'连接正常',auth:'Token 无效',cert:'证书不符',offline:'无法连接',unknown:'未检测'};
+  const short={online:'连接正常',auth:'Token 无效',cert:'证书不符',offline:'离线',unknown:'未检测'};
   return (compact?short:full)[status]||status;
 }
 function nodeStatusBadge(n, compact){
   const status=n.status||(n.online?'online':'offline');
-  const cls=status==='online'?'badge-success':(status==='auth'?'badge-warn':'badge-danger');
+  const cls=status==='online'?'badge-success':(status==='auth'||status==='unknown'?'badge-warn':'badge-danger');
   return `<span class="badge ${cls}">${nodeStatusText(n, compact)}</span>`;
 }
 function nodeStatusDot(n){
@@ -246,13 +822,27 @@ function nodeStatusDot(n){
 function scopeBar(kind){
   const n=currentNode();
   if(kind==='nodes'){
-    return `<div class="scope-bar console" id="scopeBar"><span class="scope-label">本页作用范围</span><span class="scope-name">节点列表</span><span class="scope-note">这里维护有哪些机器。侧栏「正在管理」决定仪表盘、日志、封禁改的是哪一台。</span></div>`;
+    return `<div class="scope-bar console" id="scopeBar"><span class="scope-label">本页作用范围</span><span class="scope-name">节点列表</span><span class="scope-note">这里维护有哪些机器。顶栏「正在管理」决定仪表盘、日志、封禁改的是哪一台。</span></div>`;
   }
   return `<div class="scope-bar remote" id="scopeBar"><span class="scope-label">正在管理</span><span class="scope-name">${escapeHtml(n.name||n.id||'未选择')}</span>${n.id?nodeStatusBadge(n):''}<span class="scope-note">${escapeHtml(n.url||'')}</span></div>`;
 }
-function setMain(h){$('#main').innerHTML=scopeBar(_currentPage)+h}
-function pageFromHash(){const raw=(location.hash||'').replace(/^#/,'');const page=raw==='password'?'nodes':raw;return ['nodes','dashboard','logs','bans','autoban','pages'].includes(page)?page:'nodes'}
-function nav(page,skipHash){if(page==='password')page='nodes';if(!['nodes','dashboard','logs','bans','autoban','pages'].includes(page))page='nodes';$$('.nav-link').forEach(a=>a.classList.remove('active'));const l=$(`.nav-link[data-page="${page}"]`);if(l)l.classList.add('active');_currentPage=page;_navSeq++;if(!skipHash&&location.hash.replace(/^#/,'')!==page)location.hash=page;if(page!=='nodes'&&!_nodesCache.current_id){showNoNode(PAGE_TITLES[page]||page);return}if(page!=='nodes'&&currentNodeUnreachable()){showNodeUnreachable(PAGE_TITLES[page]||page);return}if(page!=='nodes')showPageLoading(PAGE_TITLES[page]||page);window['page_'+page]()}
+function setMain(h){let html=String(h);const m=/^\s*<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html);if(m){html=html.slice(m[0].length);setHead(m[1].replace(/<[^>]*>/g,''))}$('#main').innerHTML=scopeBar(_currentPage)+html}
+function pageFromHash(){const raw=(location.hash||'').replace(/^#/,'');return PAGES.includes(raw)?raw:'nodes'}
+function setHead(title){const t=$('#pageTitle'),c=$('#crumbCurrent');if(t)t.textContent=title;if(c)c.textContent=title}
+function nav(page,skipHash){
+  if(!PAGES.includes(page))page='nodes';
+  $$('.tab').forEach(t=>{const on=t.dataset.page===page;t.classList.toggle('active',on);if(on)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')});
+  _currentPage=page;_navSeq++;
+  if(!skipHash&&location.hash.replace(/^#/,'')!==page)location.hash=page;
+  setHead(PAGE_TITLES[page]);const lead=$('#pageLead');if(lead)lead.textContent=PAGE_LEADS[page]||'';
+  if(!NODE_FREE.includes(page)){
+    if(!_nodesCache.current_id){showNoNode(PAGE_TITLES[page]);return}
+    if(currentNodeUnreachable()){showNodeUnreachable(PAGE_TITLES[page]);return}
+    showPageLoading(PAGE_TITLES[page]);
+  }
+  try{window.scrollTo({top:0})}catch(e){}
+  window['page_'+page]();
+}
 window.addEventListener('hashchange',()=>{const page=pageFromHash();if(page!==_currentPage)nav(page,true)})
 function escapeHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function ipRuleValue(rule){if(typeof rule==='string')return rule;if(!rule||typeof rule!=='object')return '';if(rule.type==='ipv4')return rule.ipv4||'';if(rule.type==='ipv6')return rule.ipv6||'';if(rule.type==='ipGroup')return rule.ipGroup||'';if(rule.type==='ipArr')return `${rule.ipStart||''}-${rule.ipEnd||''}`;return rule.ipv4||rule.ipv6||rule.ipGroup||''}
@@ -494,140 +1084,232 @@ async function editPage(name){
 }
 async function savePage(name){const r=await api('page_save',{method:'POST',body:{name,content:$('#pgContent').value}});if(r&&r.ok)toast('已保存并重载')}
 const NODE_KEY='waf_current_node';
+let _agentLatest='',_jobsTimer=null,_jobsCache=[],_jobStates={},_nodesTableDirty=false;
+let _wiz={step:1,machine:'',port:'10087',host:'',jobId:'',machines:null,machinesError:''};
+const KIND_LABEL={install:'安装',upgrade:'升级',uninstall:'卸载'};
+const JOB_STATE_LABEL={authorized:'已授权',dispatched:'已发送',running:'执行中',succeeded:'成功',failed:'失败',needs_reconcile:'待核查',timed_out:'超时'};
+const JOB_ACTIVE=['authorized','dispatched','running'];
+
+/* ---------- nodes ---------- */
 async function loadNodes(opt={}){
   const d=await api('nodes',{params:opt.probe?{probe:1}:{}}); if(!d||d.error) return d;
   const nodes=d.nodes||[];
   let cur=_nodesCache.current_id;
   if(!cur){try{cur=localStorage.getItem(NODE_KEY)||''}catch(e){}}
   if(!nodes.some(n=>n.id===cur)) cur=nodes[0]?nodes[0].id:'';
-  _nodesCache={current_id:cur,nodes};
+  _nodesCache={current_id:cur,nodes,cryptoError:d.cryptoError||'',pluginVersion:d.pluginVersion||''};
   renderNodeList(_nodesCache);
+  const foot=$('#sidebarVersion');if(foot)foot.textContent=_nodesCache.pluginVersion?('v'+_nodesCache.pluginVersion):'版本未知';
   return _nodesCache;
 }
 function renderNodeList(d){
-  const box=$('#nodeList');
-  if(!box) return;
-  box.innerHTML=(d.nodes||[]).map(n=>{
-    const cls=['node-item', n.id===d.current_id?'active':'', n.online?'':'offline'].filter(Boolean).join(' ');
-    return `<button type="button" class="${cls}" onclick="switchNode('${escapeHtml(n.id)}')"><span class="name">${escapeHtml(n.name||n.id)}</span><span class="meta">Agent${nodeStatusDot(n)}</span></button>`;
-  }).join('')||'<div class="hint">暂无节点</div>';
+  const sel=$('#nodePicker'); if(!sel) return;
+  const nodes=d.nodes||[];
+  sel.innerHTML=nodes.length?nodes.map(n=>`<option value="${escapeHtml(n.id)}"${n.id===d.current_id?' selected':''}>${escapeHtml(n.name||n.id)} · ${escapeHtml(nodeStatusText(n,true))}</option>`).join(''):'<option value="">暂无节点</option>';
+  sel.disabled=!nodes.length;
 }
 function switchNode(id){
   if(!id||id===_nodesCache.current_id) return;
   _nodesCache.current_id=id;
   try{localStorage.setItem(NODE_KEY,id)}catch(e){}
   renderNodeList(_nodesCache);
-  nav(_currentPage);
+  if(NODE_FREE.includes(_currentPage)){if(_currentPage==='nodes')renderNodesTable()}else nav(_currentPage);
 }
+function nodeById(id){return (_nodesCache.nodes||[]).find(n=>n.id===id)||null}
+function manageNode(id){switchNode(id);nav('dashboard')}
+
+/* ---------- dialog ---------- */
+function askDialog(o){return new Promise(resolve=>{
+  const back=document.createElement('div');back.className='modal-backdrop';
+  back.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><h3>${escapeHtml(o.title)}</h3><div class="modal-body">${o.body}</div>${o.checkbox?`<label class="modal-check"><input type="checkbox" id="dlgCheck"> ${escapeHtml(o.checkbox)}</label>`:''}<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn btn-sm" id="dlgNo" type="button">取消</button><button class="btn ${o.danger?'btn-danger':'btn-primary'} btn-sm" id="dlgYes" type="button">${escapeHtml(o.confirmLabel||'确定')}</button></div></div>`;
+  document.body.appendChild(back);
+  const onKey=e=>{if(e.key==='Escape')done(false)};
+  const done=(ok)=>{const checked=!!(back.querySelector('#dlgCheck')||{}).checked;back.remove();document.removeEventListener('keydown',onKey);resolve(ok?{ok:true,checked}:null)};
+  document.addEventListener('keydown',onKey);
+  back.querySelector('#dlgNo').onclick=()=>done(false);
+  back.querySelector('#dlgYes').onclick=()=>done(true);
+  back.addEventListener('click',e=>{if(e.target===back)done(false)});
+  back.querySelector('#dlgYes').focus();
+})}
+
+/* ---------- nodes page ---------- */
+function versionCell(n){
+  const v=n.version||'';
+  if(!v)return '<span class="muted">未知</span>'+(_agentLatest?' <span class="badge badge-warn">建议升级</span>':'');
+  return '<code>'+escapeHtml(v)+'</code>'+(_agentLatest?(v!==_agentLatest?` <span class="badge badge-warn" title="最新 ${escapeHtml(_agentLatest)}">可升级</span>`:' <span class="badge badge-success">最新</span>'):'');
+}
+function transportCell(n){
+  return n.secure?`<span class="badge badge-success" title="证书 SHA-256 指纹 ${escapeHtml(n.fingerprint)}">HTTPS · 固定证书</span>`:'<span class="badge badge-warn" title="明文 HTTP，仅靠 Token 认证">未加密 HTTP</span>';
+}
+function nodesTableHtml(d){
+  const rows=(d.nodes||[]).map(n=>{
+    const id=escapeHtml(n.id);
+    const extra=n.status==='online'?'':escapeHtml(n.message||'');
+    const mark=n.id===d.current_id?'<div class="hint">当前管理对象</div>':'';
+    const remote=!!n.machineUuid;
+    return `<tr><td>${escapeHtml(n.name||n.id)}${mark}</td><td><code>${escapeHtml(n.url||'')}</code></td><td>${nodeStatusBadge(n)}${extra?`<div class="node-status-note">${extra}</div>`:''}</td><td>${transportCell(n)}</td><td>${versionCell(n)}</td><td class="act-cell"><div class="btn-row"><button class="btn btn-sm" type="button" onclick="manageNode('${id}')">管理</button>${remote?`<button class="btn btn-sm" type="button" onclick="upgradeNode('${id}')">升级</button><button class="btn btn-sm btn-danger" type="button" onclick="uninstallNode('${id}')">卸载</button>`:''}<button class="btn btn-sm" type="button" onclick="forgetNode('${id}')">移除记录</button></div></td></tr>`;
+  }).join('');
+  return `<div class="table-scroll"><table class="nodes-table"><thead><tr><th>名称</th><th>地址</th><th>连接状态</th><th>传输</th><th>Agent 版本</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="6" class="empty">还没有 Agent，请在下方从 Komari 机器安装。</td></tr>'}</tbody></table></div>`;
+}
+function renderNodesTable(){const box=$('#nodesTable');if(box)box.innerHTML=nodesTableHtml(_nodesCache)}
 async function page_nodes(){
   const seq=_navSeq;
-  if((_nodesCache.nodes||[]).length) renderNodesPage(_nodesCache);
+  if((_nodesCache.nodes||[]).length)renderNodesPage(_nodesCache);else setMain('<h1>节点与安装</h1><div class="card"><div class="loading">加载中…</div></div>');
   const d=await loadNodes({probe:true}); if(!navRequestAlive(seq))return;
-  if(!d||d.error){setMain(`<h1>节点</h1><div class="card"><p>${escapeHtml((d&&d.message)||'读取节点失败')}</p></div>`);return}
-  renderNodesPage(d);loadInstallCard();
+  if(!d||d.error){setMain(`<h1>节点与安装</h1><div class="banner danger">${escapeHtml((d&&d.message)||'读取节点失败')}</div>`);return}
+  renderNodesPage(d);
+  checkAgentLatest(false);
+  wizLoadMachines();
+  refreshJobs();
 }
 function renderNodesPage(d){
-  const rows=(d.nodes||[]).map(n=>{
-    const extra=n.status==='online'?'':escapeHtml(n.message||'');
-    const mark=n.id===d.current_id?'<div class="hint">当前操作对象</div>':'';
-    return `<tr><td>${escapeHtml(n.name||n.id)}${mark}</td><td><code>${escapeHtml(n.url||'')}</code></td><td>${nodeStatusBadge(n)}${extra?`<div class="node-status-note">${extra}</div>`:''}</td><td><button class="btn btn-danger btn-sm" onclick="removeNode('${escapeHtml(n.id)}')">删除</button></td></tr>`;
-  }).join('');
-  setMain(`<h1>节点</h1>
-<div class="card"><div class="flex"><p class="hint" style="margin:0">Agent 地址和 Token 来自目标机器上 waf-panel agent 的安装输出。Token 在插件里加密保存，页面不会再显示。</p><button class="btn btn-sm" onclick="refreshNodes()">重新检测</button></div>
-<table><thead><tr><th>名称</th><th>地址</th><th>连接状态</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="empty">暂无节点</td></tr>'}</tbody></table></div>
-<div class="nodes-setup-grid">
-<div class="card"><h3 class="section-title">添加 Agent</h3>
-<div class="form-group"><label>名称</label><input id="nodeName" placeholder="例如：香港 1"></div>
-<div class="form-group"><label>Agent 地址</label><input id="nodeUrl" placeholder="http://IP:10087"></div>
-<div class="form-group"><label>Agent Token</label><input id="nodeToken" type="password" autocomplete="off" placeholder="安装时打印的 Token"></div>
-<button class="btn btn-primary btn-sm" onclick="addRemoteNode()">添加</button></div>
-<div class="card" id="installCard"><h3 class="section-title">从 Komari 机器安装</h3>
-<p class="hint">通过 Komari 在所选机器上以 root 运行 waf-panel 官方安装脚本（agent 模式），完成后自动加入节点。机器需已装 1Panel、OpenResty、Docker 并使用 systemd。Token 会出现在远程命令参数里，建议安装后用防火墙限制 Agent 端口的来源 IP。</p>
-<div class="form-group"><label>机器</label><select id="installMachine"><option value="">加载中…</option></select></div>
-<div class="form-group"><label>Agent 端口</label><input id="installPort" type="number" min="1024" max="65535" value="10087"></div>
-<div class="form-group"><label>Agent 地址（可选）</label><input id="installHost" placeholder="留空使用机器的 IPv4/IPv6"></div>
-<div class="form-group"><label>2FA 验证码（Komari 要求时填）</label><input id="installTwoFactor" inputmode="numeric" autocomplete="off" placeholder="6–8 位数字"></div>
-<button class="btn btn-primary btn-sm" id="installBtn" onclick="startInstall()">安装</button>
-<div id="installJobs" style="margin-top:10px"></div></div>
-<div class="card"><h3 class="section-title">插件更新</h3>
-<p class="hint">更新包从官方 GitHub 发布页下载并校验后，由 Komari 替换并重启插件。升级期间页面会短暂中断。</p>
-<div class="row"><button class="btn btn-sm" id="pluginCheckBtn" onclick="checkPluginUpdate()">检查更新</button><button class="btn btn-primary btn-sm" id="pluginInstallBtn" onclick="installPluginUpdate()" hidden></button></div>
-<div class="hint" id="pluginUpdateStatus" style="margin-top:8px"></div></div></div>`);
+  const banner=d.cryptoError?`<div class="banner danger">插件的加解密自检失败：${escapeHtml(d.cryptoError)}。已保存的 Token 可能无法读取，请到「插件与安全」查看。</div>`:'';
+  setMain(`<h1>节点与安装</h1>${banner}
+<div class="card"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">已安装的 Agent</h3><p class="hint" style="margin:0">只能通过下方「从 Komari 机器安装」添加。升级会保留 Token、证书和端口。</p></div><div class="row"><input id="opTwoFactor" inputmode="numeric" autocomplete="off" placeholder="2FA 验证码（Komari 要求时）" style="width:210px;margin:0"><button class="btn btn-sm" type="button" onclick="refreshNodes()">重新检测</button><button class="btn btn-sm" type="button" onclick="checkAgentLatest(true)">检查 Agent 版本</button></div></div><div id="nodesTable">${nodesTableHtml(d)}</div></div>
+<div class="card"><h3 class="section-title">从 Komari 机器安装 Agent</h3><div id="wizard"></div></div>
+<div class="card"><div class="flex"><h3 class="section-title" style="margin:0">最近任务</h3><button class="btn btn-sm" type="button" onclick="refreshJobs()">刷新</button></div><div id="jobsBox"></div></div>`);
+  renderWizard();renderJobsBoxes();
 }
-async function addRemoteNode(){
-  const r=await api('nodes',{method:'POST',body:{name:$('#nodeName').value.trim(),url:$('#nodeUrl').value.trim(),token:$('#nodeToken').value.trim()}});
-  if(r&&r.ok){
-    const n=r.node||{};
-    if(!_nodesCache.current_id&&n.id){_nodesCache.current_id=n.id;try{localStorage.setItem(NODE_KEY,n.id)}catch(e){}}
-    toast(n.online?'已添加，连接正常':(n.message||'已添加，但连接失败'), n.online?'success':'error');
-    page_nodes();
+async function refreshNodes(){toast('正在检测连接');await loadNodes({probe:true});renderNodesTable()}
+async function checkAgentLatest(force){
+  const r=await getJson('/agent-latest',force?{force:1}:null);
+  if(r&&!r.error&&r.latest){_agentLatest=r.latest;renderNodesTable();if(force)toast('waf-panel 最新版本 '+r.latest)}
+  else if(force)toast((r&&r.message)||'无法获取最新版本','error');
+}
+function opTwoFactor(){const e=$('#opTwoFactor');return e?e.value.trim():''}
+async function afterJobStart(r){
+  if(r&&r.ok){toast('已发送，进度见「最近任务」');await refreshJobs()}
+  else toast((r&&r.message)||'操作失败','error');
+}
+async function upgradeNode(id){
+  const n=nodeById(id);if(!n)return;
+  const res=await askDialog({title:'升级 Agent',body:`将在 <b>${escapeHtml(n.name)}</b> 上重新运行官方安装脚本，拉取最新版本。Token、证书和端口保持不变，服务会短暂重启。`,confirmLabel:'升级'});
+  if(!res)return;
+  afterJobStart(await postJson('/upgrade',{nodeId:id,twoFactorCode:opTwoFactor()}));
+}
+async function uninstallNode(id){
+  const n=nodeById(id);if(!n)return;
+  const res=await askDialog({title:'卸载 Agent',danger:true,body:`将在 <b>${escapeHtml(n.name)}</b> 上停止并删除 waf-panel agent（服务、程序目录、证书）。1Panel 里的 WAF 规则、黑白名单和拦截页<b>不会</b>被改动。卸载完成后会移除这条节点记录。`,checkbox:'同时移除自动封禁的 fail2ban 配置（jail / filter / action）',confirmLabel:'卸载'});
+  if(!res)return;
+  afterJobStart(await postJson('/uninstall',{nodeId:id,removeAutoban:res.checked,twoFactorCode:opTwoFactor()}));
+}
+async function forgetNode(id){
+  const n=nodeById(id);if(!n)return;
+  const res=await askDialog({title:'移除记录',body:`只删除插件里关于 <b>${escapeHtml(n.name)}</b> 的记录，不会连接或改动那台机器。`,confirmLabel:'移除记录'});
+  if(!res)return;
+  const r=await postJson('/nodes/forget',{id});
+  if(r&&r.ok){if(_nodesCache.current_id===id)_nodesCache.current_id='';toast('已移除记录');await loadNodes();renderNodesTable()}
+  else toast((r&&r.message)||'移除失败','error');
+}
+
+/* ---------- install wizard ---------- */
+async function wizLoadMachines(){
+  _wiz.machines=null;_wiz.machinesError='';renderWizard();
+  const r=await getJson('/machines');
+  if(!r||r.error){_wiz.machines=[];_wiz.machinesError=(r&&r.message)||'读取 Komari 机器失败'}
+  else _wiz.machines=r.machines||[];
+  renderWizard();
+}
+function wizPick(v){_wiz.machine=v;renderWizard()}
+function wizNext(){if(!_wiz.machine)return;_wiz.step=2;renderWizard()}
+function wizBack(){_wiz.step=1;renderWizard()}
+function wizReset(){_wiz={step:1,machine:'',port:'10087',host:'',jobId:'',machines:_wiz.machines,machinesError:''};wizLoadMachines()}
+async function wizStart(){
+  const port=Number(($('#wizPort')||{}).value||10087),host=(($('#wizHost')||{}).value||'').trim(),tf=(($('#wizTf')||{}).value||'').trim();
+  _wiz.port=String(port);_wiz.host=host;
+  if(!Number.isInteger(port)||port<1024||port>65535)return toast('端口必须是 1024–65535 的整数','error');
+  const btn=$('#wizStart');if(btn)btn.disabled=true;
+  const body={machineUuid:_wiz.machine,port};if(host)body.host=host;if(tf)body.twoFactorCode=tf;
+  const r=await postJson('/install',body);
+  if(r&&r.ok){_wiz.jobId=r.job.id;_wiz.step=3;renderWizard();refreshJobs()}
+  else{toast((r&&r.message)||'安装失败','error');if(btn)btn.disabled=false}
+}
+function wizJob(){return _jobsCache.find(j=>j.id===_wiz.jobId)||null}
+function renderWizard(){
+  const box=$('#wizard');if(!box)return;
+  const st=_wiz.step,names=['选择机器','确认参数','安装进度'];
+  const head='<ol class="steps">'+names.map((s,i)=>`<li class="${i+1===st?'active':(i+1<st?'done':'')}"><b>${i+1}</b>${s}</li>`).join('')+'</ol>';
+  let body='';
+  if(st===1){
+    if(!_wiz.machines)body='<div class="loading">正在读取 Komari 机器…</div>';
+    else if(_wiz.machinesError)body=`<div class="banner danger">${escapeHtml(_wiz.machinesError)}</div><button class="btn btn-sm" type="button" onclick="wizLoadMachines()">重试</button>`;
+    else if(!_wiz.machines.length)body='<div class="empty">Komari 里还没有机器。</div>';
+    else body=`<div class="machine-pick">${_wiz.machines.map(m=>`<label class="machine-opt${m.online?'':' off'}"><input type="radio" name="wizMachine" value="${escapeHtml(m.uuid)}"${m.uuid===_wiz.machine?' checked':''}${m.online?'':' disabled'} onchange="wizPick(this.value)"><strong>${escapeHtml(m.name)}</strong>${m.online?'<span class="badge badge-success">在线</span>':'<span class="badge badge-danger">离线</span>'}${m.nodeId?' <span class="badge badge-warn">已装 Agent</span>':''}<div class="hint">${escapeHtml(m.ipv4||m.ipv6||'无地址')}${m.os?' · '+escapeHtml(m.os):''}</div></label>`).join('')}</div><div class="row" style="margin-top:14px"><button class="btn btn-primary btn-sm" type="button" onclick="wizNext()"${_wiz.machine?'':' disabled'}>下一步</button><button class="btn btn-sm" type="button" onclick="wizLoadMachines()">刷新机器</button></div>`;
+  }else if(st===2){
+    const m=(_wiz.machines||[]).find(x=>x.uuid===_wiz.machine)||{};
+    body=`<div class="grid-2"><div>
+<div class="form-group"><label>目标机器</label><div><strong>${escapeHtml(m.name||'')}</strong> <span class="hint">${escapeHtml(m.ipv4||m.ipv6||'无地址')}</span>${m.nodeId?' <span class="badge badge-warn">已装 Agent，将重新安装并沿用原 Token</span>':''}</div></div>
+<div class="form-group"><label for="wizPort">Agent 端口</label><input id="wizPort" type="number" min="1024" max="65535" value="${escapeHtml(_wiz.port)}"></div>
+<div class="form-group"><label for="wizHost">插件访问 Agent 的地址（可选）</label><input id="wizHost" value="${escapeHtml(_wiz.host)}" placeholder="留空使用 ${escapeHtml(m.ipv4||m.ipv6||'机器地址')}"><div class="hint">内网地址、VPN 地址都可以，只要 Komari 服务器连得到。</div></div>
+<div class="form-group"><label for="wizTf">2FA 验证码（Komari 要求时填）</label><input id="wizTf" inputmode="numeric" autocomplete="off" placeholder="6–8 位数字"></div>
+</div><div>
+<h3>安装前确认</h3>
+<ul class="req-list"><li>机器在线，Komari 能对它远程执行命令（以 root 运行）。</li><li>已装 1Panel，并有运行中的 OpenResty 和 Docker；系统使用 systemd。</li><li>缺少 git、python3、venv 时，官方脚本会用 apt 自动安装。</li><li>Agent 只提供 HTTPS，证书由安装脚本生成，指纹会自动记录并固定。</li><li>Token 由 Agent 自己生成，不出现在命令里。</li></ul>
+<div class="banner warn">装完后这台机器的 Agent 不再提供明文 HTTP。若它正被 cf-monitor 或旧版总控以 HTTP 管理，那些面板将无法再连接。</div>
+</div></div>
+<div class="row wiz-actions"><button class="btn btn-sm" type="button" onclick="wizBack()">上一步</button><button class="btn btn-primary btn-sm" id="wizStart" type="button" onclick="wizStart()">开始安装</button></div>`;
+  }else{
+    const j=wizJob();
+    if(!j)body='<div class="loading">正在读取任务状态…</div>';
+    else{
+      const idx=j.state==='succeeded'?3:(j.state==='running'?2:1);
+      const bad=['failed','needs_reconcile','timed_out'].includes(j.state);
+      const labels=['已授权并发送到机器','在机器上执行安装','验证 HTTPS 并加入节点'];
+      const items=labels.map((t,i)=>{const n=i+1;let cls='';let mark=String(n);if(bad&&n===idx){cls='bad';mark='✕'}else if(n<idx||(j.state==='succeeded')){cls='done';mark='✓'}else if(n===idx){cls='now';mark='…'}return `<li class="${cls}"><b>${mark}</b>${t}</li>`}).join('');
+      const tone=j.state==='succeeded'?'ok':(bad?'danger':'');
+      const actions=j.state==='succeeded'?`<button class="btn btn-primary btn-sm" type="button" onclick="manageNode('${escapeHtml(j.nodeId)}')">管理这台机器</button><button class="btn btn-sm" type="button" onclick="wizReset()">再装一台</button>`:(bad?`<button class="btn btn-sm" type="button" onclick="wizBack()">返回修改</button><button class="btn btn-primary btn-sm" type="button" onclick="wizRetry()">重试（安全）</button>`:'<span class="hint">安装通常需要 1–3 分钟，可以离开此页，进度见「最近任务」。</span>');
+      body=`<ul class="stage-list">${items}</ul><div class="banner ${tone}">${escapeHtml(j.message||'')}</div><div class="row">${actions}</div>`;
+    }
   }
-  else toast((r&&r.message)||'添加失败','error');
+  box.innerHTML=head+body;
 }
-async function refreshNodes(){ toast('正在检测连接'); page_nodes(); }
-async function removeNode(id){
-  if(!confirm('删除这个 Agent？只删除插件里的记录，不影响目标机器。')) return;
-  const r=await api('nodes/delete',{method:'POST',body:{id}});
-  if(r&&r.ok){ if(_nodesCache.current_id===id)_nodesCache.current_id=''; toast('已删除'); page_nodes(); }
-  else toast((r&&r.message)||'删除失败','error');
+function wizRetry(){_wiz.step=2;renderWizard();wizStart()}
+
+/* ---------- jobs ---------- */
+function jobKindLabel(j){return KIND_LABEL[j.kind]||'安装'}
+function jobBadge(j){const cls=j.state==='succeeded'?'badge-success':(JOB_ACTIVE.includes(j.state)?'badge-warn':'badge-danger');return `<span class="badge ${cls}">${escapeHtml(JOB_STATE_LABEL[j.state]||j.state)}</span>`}
+function fmtTime(v){if(!v)return '';const d=new Date(v);return Number.isFinite(d.getTime())?d.toLocaleString('zh-CN',{hour12:false}):escapeHtml(String(v))}
+function jobsTableHtml(jobs){
+  if(!jobs.length)return '<div class="empty">还没有任务。</div>';
+  return `<div class="table-scroll"><table><thead><tr><th>时间</th><th>操作</th><th>机器</th><th>状态</th><th>说明</th></tr></thead><tbody>${jobs.map(j=>`<tr><td>${fmtTime(j.updatedAt||j.createdAt)}</td><td>${jobKindLabel(j)}</td><td>${escapeHtml(j.machineName||'')}<div class="hint"><code>${escapeHtml(j.url||'')}</code></div></td><td>${jobBadge(j)}</td><td><div class="job-msg">${escapeHtml(j.message||'')}</div></td></tr>`).join('')}</tbody></table></div>`;
+}
+function renderJobsBoxes(){
+  const a=$('#jobsBox');if(a)a.innerHTML=jobsTableHtml(_jobsCache.slice(0,5));
+  const b=$('#jobsFull');if(b)b.innerHTML=jobsTableHtml(_jobsCache);
+  if(_currentPage==='nodes'&&_wiz.step===3)renderWizard();
+}
+async function refreshJobs(){
+  const r=await getJson('/jobs');
+  if(r&&!r.error){
+    const finished=(r.jobs||[]).some(j=>j.state==='succeeded'&&_jobStates[j.id]&&_jobStates[j.id]!=='succeeded');
+    _jobsCache=r.jobs||[];
+    for(const j of _jobsCache)_jobStates[j.id]=j.state;
+    renderJobsBoxes();
+    if(finished){await loadNodes({probe:true});renderNodesTable()}
+  }
+  clearTimeout(_jobsTimer);
+  const active=_jobsCache.some(j=>JOB_ACTIVE.includes(j.state));
+  if(active&&(_currentPage==='nodes'||_currentPage==='jobs'))_jobsTimer=setTimeout(refreshJobs,4000);
+  else if(!active&&_wiz.step===3&&_currentPage==='nodes')renderWizard();
+}
+async function page_jobs(){
+  const seq=_navSeq;
+  setMain('<h1>操作记录</h1><div class="card"><div class="flex"><p class="hint" style="margin:0">最近 20 次安装、升级、卸载任务。任务失败或结果不明时，重试安装是安全的。</p><button class="btn btn-sm" type="button" onclick="refreshJobs()">刷新</button></div><div id="jobsFull"><div class="loading">加载中…</div></div></div>');
+  await refreshJobs();if(!navRequestAlive(seq))return;
 }
 
-let _installTimer=null;
-async function loadInstallCard(){
-  const sel=$('#installMachine');if(!sel)return;
-  try{
-    const r=await fetch(API_BASE+'/machines',{credentials:'same-origin',cache:'no-store'});
-    const j=await r.json().catch(()=>({}));
-    if(!r.ok||j.error)throw new Error(j.message||'读取机器失败');
-    const list=j.machines||[];
-    sel.innerHTML=list.length?list.map(m=>`<option value="${escapeHtml(m.uuid)}"${m.online?'':' disabled'}>${escapeHtml(m.name)} · ${escapeHtml(m.ipv4||m.ipv6||'无地址')}${m.online?'':'（离线）'}</option>`).join(''):'<option value="">Komari 里没有机器</option>';
-  }catch(e){sel.innerHTML=`<option value="">${escapeHtml(e.message||'读取失败')}</option>`}
-  refreshInstallJobs();
-}
-async function refreshInstallJobs(){
-  const box=$('#installJobs');if(!box)return;
-  try{
-    const r=await fetch(API_BASE+'/jobs',{credentials:'same-origin',cache:'no-store'});
-    const j=await r.json().catch(()=>({}));
-    const jobs=j.jobs||[];
-    box.innerHTML=jobs.map(x=>{const cls=x.state==='succeeded'?'badge-success':(['failed','timed_out','needs_reconcile'].includes(x.state)?'badge-danger':'badge-warn');return `<div class="node-status-note"><span class="badge ${cls}">${escapeHtml(x.state)}</span> ${escapeHtml(x.machineName||'')} → ${escapeHtml(x.url||'')}<div>${escapeHtml(x.message||'')}</div></div>`}).join('');
-    const active=jobs.some(x=>['authorized','dispatched','running'].includes(x.state));
-    clearTimeout(_installTimer);
-    if(active&&$('#installJobs'))_installTimer=setTimeout(refreshInstallJobs,5000);
-    else if(jobs.length&&jobs[0].state==='succeeded'){loadNodes({probe:true})}
-  }catch(e){}
-}
-async function startInstall(){
-  const uuid=$('#installMachine').value;if(!uuid)return toast('请先选择机器','error');
-  const body={machineUuid:uuid,port:Number($('#installPort').value)||10087};
-  const host=$('#installHost').value.trim();if(host)body.host=host;
-  const tf=$('#installTwoFactor').value.trim();if(tf)body.twoFactorCode=tf;
-  const name=$('#installMachine').selectedOptions[0].textContent;
-  if(!confirm('在 '+name+' 上以 root 安装 waf-panel agent？这会安装依赖并创建 systemd 服务。'))return;
-  const btn=$('#installBtn');btn.disabled=true;
-  try{
-    const r=await fetch(API_BASE+'/install',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const j=await r.json().catch(()=>({}));
-    if(!r.ok||j.error)toast(j.message||'安装失败','error');else toast('已发送，等待安装完成');
-    $('#installTwoFactor').value='';
-  }catch(e){toast(String(e.message||e),'error')}
-  btn.disabled=false;refreshInstallJobs();
-}
-
+/* ---------- plugin page ---------- */
 let _pendingPluginVersion='';
-function pluginStatus(text,type){const e=$('#pluginUpdateStatus');if(e){e.textContent=text;e.style.color=type==='error'?'var(--danger)':''}}
+function pluginStatus(text,type){const e=$('#pluginUpdateStatus');if(e){e.textContent=text;e.style.color=type==='error'?'var(--red)':''}}
 async function checkPluginUpdate(){
   const btn=$('#pluginInstallBtn');_pendingPluginVersion='';if(btn)btn.hidden=true;
   pluginStatus('正在检查 GitHub 最新发布…');
-  try{
-    const r=await fetch(API_BASE+'/update/check',{credentials:'same-origin',cache:'no-store'});
-    const j=await r.json().catch(()=>({}));
-    if(!r.ok||j.error)throw new Error(j.message||'检查失败（HTTP '+r.status+'）');
-    if(j.noRelease){pluginStatus('当前 v'+j.currentVersion+'；发布页还没有正式版本。');return}
-    if(j.updateAvailable&&/^\d+\.\d+\.\d+$/.test(j.latestVersion)){_pendingPluginVersion=j.latestVersion;if(btn){btn.textContent='安装 v'+j.latestVersion;btn.hidden=false}pluginStatus('发现新版本 v'+j.latestVersion+'（当前 v'+j.currentVersion+'）。')}
-    else if(j.latestVersion&&j.latestVersion!==j.currentVersion)pluginStatus('当前 v'+j.currentVersion+' 高于发布页最新 v'+j.latestVersion+'，不会自动安装。');
-    else pluginStatus('当前 v'+j.currentVersion+' 已是最新。');
-  }catch(e){pluginStatus(e.message||'无法检查更新。','error')}
+  const j=await getJson('/update/check');
+  if(!j||j.error){pluginStatus((j&&j.message)||'无法检查更新。','error');return}
+  if(j.noRelease){pluginStatus('当前 v'+j.currentVersion+'；发布页还没有正式版本。');return}
+  if(j.updateAvailable&&/^\d+\.\d+\.\d+$/.test(j.latestVersion)){_pendingPluginVersion=j.latestVersion;if(btn){btn.textContent='安装 v'+j.latestVersion;btn.hidden=false}pluginStatus('发现新版本 v'+j.latestVersion+'（当前 v'+j.currentVersion+'）。')}
+  else if(j.latestVersion&&j.latestVersion!==j.currentVersion)pluginStatus('当前 v'+j.currentVersion+' 高于发布页最新 v'+j.latestVersion+'，不会自动安装。');
+  else pluginStatus('当前 v'+j.currentVersion+' 已是最新。');
 }
 async function pluginUploadRequest(path,body,multipart){
   const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:multipart?undefined:{'Content-Type':'application/json'},body:multipart?body:JSON.stringify(body)});
@@ -636,9 +1318,9 @@ async function pluginUploadRequest(path,body,multipart){
   return p.data;
 }
 async function installPluginUpdate(){
-  const version=_pendingPluginVersion;
-  if(!version)return;
-  if(!confirm('安装 WAF 总控 v'+version+'？将下载并校验更新包，再由 Komari 替换并重启插件，页面会短暂中断。'))return;
+  const version=_pendingPluginVersion;if(!version)return;
+  const res=await askDialog({title:'安装 WAF 总控 v'+version,body:'将下载并校验更新包，再由 Komari 替换并重启插件，页面会短暂中断。已保存的节点和 Token 不受影响。',confirmLabel:'安装更新'});
+  if(!res)return;
   const checkBtn=$('#pluginCheckBtn'),installBtn=$('#pluginInstallBtn');
   if(checkBtn)checkBtn.disabled=true;if(installBtn)installBtn.disabled=true;
   let uploadId='',merging=false;
@@ -664,7 +1346,62 @@ async function installPluginUpdate(){
     if(checkBtn)checkBtn.disabled=false;if(installBtn)installBtn.disabled=false;
   }
 }
+async function page_plugin(){
+  const seq=_navSeq;
+  if(!_nodesCache.pluginVersion){await loadNodes();if(!navRequestAlive(seq))return}
+  const d=_nodesCache;
+  const selfcheck=d.cryptoError?`<div class="banner danger">加解密自检失败：${escapeHtml(d.cryptoError)}。Token 无法安全保存，请检查 Komari 插件存储目录的权限。</div>`:'<div class="banner ok">加解密自检通过：Token 可以加密保存并读取。</div>';
+  setMain(`<h1>插件与安全</h1>
+<div class="card"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">插件更新</h3><p class="hint" style="margin:0">当前 v${escapeHtml(d.pluginVersion||'?')}。更新包从官方 GitHub 发布页下载并校验后，由 Komari 替换并重启插件。</p></div><div class="row"><button class="btn btn-sm" id="pluginCheckBtn" type="button" onclick="checkPluginUpdate()">检查更新</button><button class="btn btn-primary btn-sm" id="pluginInstallBtn" type="button" onclick="installPluginUpdate()" hidden></button></div></div><div class="hint" id="pluginUpdateStatus"></div></div>
+<div class="card"><h3 class="section-title">连接安全</h3><ul class="req-list">
+<li><b>HTTPS + 固定证书</b>：Agent 只提供 HTTPS（TLS 1.2 及以上，自签证书）。安装时机器经 Komari 通道回传证书的 SHA-256 指纹，插件之后只接受指纹一致的证书，中间人无法冒充。</li>
+<li><b>Token</b>：由 Agent 自己随机生成（192 位），不出现在命令行；只在任务输出里回传一次，插件用 AES-256-GCM 加密保存，页面不显示。</li>
+<li><b>不需要限制来源 IP</b>：没有正确 Token 无法调用任何接口；Agent 模式下控制台页面也是关闭的（返回 403）。</li>
+<li><b>插件侧</b>：仅 Komari 管理员可用；只放行一组固定的 Agent 操作；写操作要求同源；Agent 返回的重定向不会被跟随。</li>
+<li><b>内网 Agent</b>：插件不限制目标地址，内网和 VPN 地址都可以，只要 Komari 服务器连得到。</li>
+<li><b>仍然开放的面</b>：Agent 端口对外可见，可被扫描和发起 TLS 握手。如需进一步收紧，可在云防火墙里只放行 Komari 服务器的 IP（可选）。</li>
+</ul></div>
+<div class="card"><h3 class="section-title">自检</h3>${selfcheck}</div>`);
+}
+
+/* ---------- theme ---------- */
+function wafHostTheme(){
+  try{
+    const pw=window.parent&&window.parent!==window?window.parent:null;
+    const r=pw&&pw.document&&pw.document.documentElement;
+    if(r){
+      const t=String(r.getAttribute('data-theme')||r.getAttribute('data-appearance')||'').toLowerCase();
+      if(r.classList.contains('dark')||t==='dark')return 'dark';
+      if(r.classList.contains('light')||t==='light')return 'light';
+      const cs=String(pw.getComputedStyle(r).colorScheme||'').toLowerCase();
+      if(cs.includes('dark')&&!cs.includes('light'))return 'dark';
+      if(cs.includes('light')&&!cs.includes('dark'))return 'light';
+    }
+  }catch(e){}
+  try{const s=localStorage.getItem('appearance');if(s==='dark'||s==='light')return s}catch(e){}
+  try{return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}catch(e){return 'light'}
+}
+function applyTheme(){
+  let preview=null;try{preview=sessionStorage.getItem('waf-preview-appearance')}catch(e){}
+  const theme=(preview==='dark'||preview==='light')?preview:wafHostTheme();
+  const root=document.documentElement;root.dataset.wafTheme=theme;root.style.colorScheme=theme;
+  $$('[data-theme-choice]').forEach(b=>{const c=b.dataset.themeChoice;b.setAttribute('aria-pressed',String(c==='auto'?!preview:c===preview))});
+  const label=$('#themeState');if(label)label.textContent=preview?('仅本页预览：'+(preview==='dark'?'暗色':'亮色')):('跟随 Komari（'+(theme==='dark'?'暗色':'亮色')+'）');
+}
+function initTheme(){
+  const group=$('#themeSwitch');
+  if(group)group.addEventListener('click',e=>{const b=e.target.closest('[data-theme-choice]');if(!b)return;const c=b.dataset.themeChoice;try{if(c==='auto')sessionStorage.removeItem('waf-preview-appearance');else sessionStorage.setItem('waf-preview-appearance',c)}catch(err){}applyTheme()});
+  try{const pw=window.parent&&window.parent!==window?window.parent:null;if(pw&&pw.document&&window.MutationObserver)new MutationObserver(applyTheme).observe(pw.document.documentElement,{attributes:true,attributeFilter:['class','data-theme','data-appearance','style']})}catch(e){}
+  try{const mq=matchMedia('(prefers-color-scheme: dark)');if(mq.addEventListener)mq.addEventListener('change',applyTheme)}catch(e){}
+  applyTheme();
+}
+
+/* ---------- start ---------- */
+$$('.tab').forEach(t=>t.addEventListener('click',()=>nav(t.dataset.page)));
+const picker=$('#nodePicker');if(picker)picker.addEventListener('change',e=>switchNode(e.target.value));
+initTheme();
 loadNodes().then(()=>nav(pageFromHash()));
+
 </script>
 </body>
 </html>

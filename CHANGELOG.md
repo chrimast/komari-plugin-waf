@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0] - 2026-12-12
+
+- Install from a Komari machine is now the only way to add an agent; manual add is removed.
+- Remote agent upgrade and uninstall through Komari remote execution. Uninstall removes the node only after the machine confirms it.
+- The agent generates its own token and a certificate; the plugin talks to it over HTTPS and pins the certificate fingerprint, so the agent port does not need a source-IP allowlist. Internal-network agents are allowed.
+- Fixes "installed but the token could not be restored": the token is read back from the install task result, and unclear results are marked for retry.
+- The console now uses the KNS layout (sidebar, top bar, light/dark/embedded).
+
 ## [1.0.0] - 2026-12-12
 
 - First release: waf-panel console as a Komari plugin. Manage waf-panel agents on many machines: dashboard, attack logs, bans, IP lists, ASN bans, geo rules, auto-ban (fail2ban) and block pages.

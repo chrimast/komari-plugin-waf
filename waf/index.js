@@ -3,30 +3,34 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const net = require("net");
 const server = require("server");
 const secrets = require("./crypto");
 const { URL: URLConstructor } = require("./url");
+const { GET_ACTIONS, POST_ACTIONS, JAIL_STATUS } = require("./actions");
+const { pinnedRequest, validFingerprint, displayFingerprint, normalizeFingerprint } = require("./agent-client");
+const { buildRemoteCommand } = require("./remote");
 
 const PLUGIN_VERSION = require("../komari-plugin.json").version;
 const REPO = "chrimast/komari-plugin-waf";
 const ASSET = "waf-panel.zip";
+const AGENT_REPO = "chrimast/waf-panel";
 const MAX_PACKAGE_BYTES = 8 * 1024 * 1024;
-const INSTALL_SCRIPT_URL = "https://raw.githubusercontent.com/chrimast/waf-panel/main/install.sh";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ACTIVE_JOB = ["authorized", "dispatched", "running"];
 const JOB_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_JOBS = 50;
-const API = "/api/waf";
 const MAX_NODES = 50;
-const PROBE_TIMEOUT_MS = 3000;
+const PROBE_TIMEOUT_MS = 4000;
 const FORWARD_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_RESPONSE_CHARS = 4 * 1024 * 1024;
-
-const { GET_ACTIONS, POST_ACTIONS, JAIL_STATUS } = require("./actions");
+const API = "/api/waf";
 
 let masterKey = null;
 let pollBusy = false;
+let cryptoError = "";
+let latestAgent = { at: 0, version: "" };
 const probeCache = new Map();
 
 function fail(code, message, status) {
@@ -37,6 +41,7 @@ function fail(code, message, status) {
 }
 
 function safeText(value, max) { return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max || 160); }
+function nowIso() { return new Date().toISOString(); }
 
 function json(res, status, value) {
   res.statusCode = status;
@@ -115,22 +120,34 @@ function key() {
   return masterKey;
 }
 
-function tokenOf(node) { return secrets.decryptSecret(node.token, key()); }
+function cryptoSelfTest() {
+  try {
+    const box = secrets.encryptSecret("self-test", key());
+    return secrets.decryptSecret(box, key()) === "self-test" ? "" : "加解密自检结果不一致";
+  } catch (error) { return safeText(error && error.message || error, 160) || "加解密自检失败"; }
+}
+
+function tokenOf(node) {
+  try { return secrets.decryptSecret(node.token, key()); }
+  catch (error) { throw Object.assign(new Error("无法解密已保存的 Agent Token（" + safeText(error && error.message, 80) + "）"), { code: "token_decrypt_failed" }); }
+}
 
 // ---- nodes ----------------------------------------------------------------
 
-function normalizeUrl(value) {
-  const text = String(value == null ? "" : value).trim();
-  if (!text || text.length > 512 || /[\u0000-\u001f\u007f\s]/.test(text)) return "";
-  let parsed;
-  try { parsed = new URLConstructor(text); } catch (_) { return ""; }
-  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) return "";
-  return parsed.origin + String(parsed.pathname || "").replace(/\/+$/, "");
+function urlHost(host) { return host.includes(":") ? "[" + host + "]" : host; }
+
+function validHost(value) {
+  if (net.isIP(value)) return true;
+  return value.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value);
 }
 
 function publicNode(node, probe) {
   const result = probe || { online: false, status: "unknown", message: "尚未检测" };
-  return { id: node.id, name: node.name, kind: "remote", url: node.url, online: !!result.online, status: result.status || (result.online ? "online" : "offline"), message: result.message || "" };
+  return {
+    id: node.id, name: node.name, kind: "remote", url: node.url, port: node.port || 0, machineUuid: node.machineUuid || "",
+    online: !!result.online, status: result.status || (result.online ? "online" : "offline"), message: result.message || "",
+    secure: String(node.url).startsWith("https://") && !!node.fingerprint, fingerprint: displayFingerprint(node.fingerprint), version: node.version || "",
+  };
 }
 
 function cachedProbe(node) {
@@ -138,39 +155,63 @@ function cachedProbe(node) {
   return entry ? entry.result : null;
 }
 
-async function callAgent(node, method, url, body, timeoutMs) {
+function setProbe(node, result) { probeCache.set(node.id, { at: Date.now(), result }); return result; }
+
+async function legacyTransport(node, method, requestPath, body, timeoutMs) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const headers = { authorization: "Bearer " + tokenOf(node), accept: "application/json" };
     const init = { method, headers, redirect: "manual", signal: controller && controller.signal };
-    if (body !== undefined) { headers["content-type"] = "application/json"; init.body = JSON.stringify(body); }
-    const response = await fetch(url, init);
-    if (response.status === 0 || (response.status >= 300 && response.status < 400)) return { status: 502, body: { error: true, code: "agent_redirect", message: "Agent 返回了重定向，已拒绝跟随。" } };
-    const text = await response.text();
-    if (text.length > MAX_RESPONSE_CHARS) return { status: 502, body: { error: true, code: "agent_too_large", message: "Agent 响应过大。" } };
-    let parsed;
-    try { parsed = text ? JSON.parse(text) : {}; } catch (_) { parsed = { error: true, message: safeText(text, 200) || "HTTP " + response.status }; }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) parsed = { error: true, message: "Agent 响应格式无效。" };
-    return { status: response.status, body: parsed };
+    if (body !== undefined) { headers["content-type"] = "application/json"; init.body = body; }
+    const response = await fetch(node.url + requestPath, init);
+    return { status: response.status, text: await response.text() };
   } finally { if (timer) clearTimeout(timer); }
 }
 
-function failureText(error) {
-  if (error && error.name === "AbortError") return "连接超时";
-  return safeText(error && error.message || "无法连接", 120) || "无法连接";
+// Nodes installed by this plugin are HTTPS with a pinned certificate. Older plain-HTTP records still work.
+async function defaultTransport(node, method, requestPath, body, timeoutMs) {
+  let parsed;
+  try { parsed = new URLConstructor(node.url); } catch (_) { throw new Error("节点地址无效"); }
+  if (parsed.protocol !== "https:") return legacyTransport(node, method, requestPath, body, timeoutMs);
+  const headers = { authorization: "Bearer " + tokenOf(node) };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const response = await pinnedRequest({
+    host: String(parsed.hostname || "").replace(/^\[|\]$/g, ""), port: Number(parsed.port || 443), fingerprint: node.fingerprint,
+    method, path: requestPath, headers, body, timeoutMs,
+  });
+  return { status: response.status, text: response.body };
+}
+
+let transport = defaultTransport;
+
+async function callAgent(node, method, requestPath, body, timeoutMs) {
+  const answer = await transport(node, method, requestPath, body === undefined ? undefined : JSON.stringify(body), timeoutMs);
+  if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) return { status: 502, body: { error: true, code: "agent_redirect", message: "Agent 返回了重定向，已拒绝跟随。" } };
+  const text = String(answer.text == null ? "" : answer.text);
+  if (text.length > MAX_RESPONSE_CHARS) return { status: 502, body: { error: true, code: "agent_too_large", message: "Agent 响应过大。" } };
+  let parsed;
+  try { parsed = text ? JSON.parse(text) : {}; } catch (_) { parsed = { error: true, message: safeText(text, 200) || "HTTP " + answer.status }; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) parsed = { error: true, message: "Agent 响应格式无效。" };
+  return { status: answer.status, body: parsed };
+}
+
+function failureStatus(error) {
+  if (error && error.name === "AbortError") return { online: false, status: "offline", message: "连接超时" };
+  if (error && error.code === "fingerprint_mismatch") return { online: false, status: "cert", message: safeText(error.message, 160) };
+  if (error && error.code === "token_decrypt_failed") return { online: false, status: "auth", message: safeText(error.message, 160) };
+  return { online: false, status: "offline", message: safeText(error && error.message || "无法连接", 120) || "无法连接" };
 }
 
 async function probeNode(node) {
   let result;
   try {
-    const answer = await callAgent(node, "GET", node.url + "/agent/health", undefined, PROBE_TIMEOUT_MS);
+    const answer = await callAgent(node, "GET", "/agent/health", undefined, PROBE_TIMEOUT_MS);
     if (answer.status === 200 && answer.body.ok) result = { online: true, status: "online", message: "连接正常" };
     else if (answer.status === 401 || answer.status === 403) result = { online: false, status: "auth", message: "Token 无效" };
     else result = { online: false, status: "offline", message: safeText(answer.body.message || answer.body.detail || "HTTP " + answer.status, 120) };
-  } catch (error) { result = { online: false, status: "offline", message: failureText(error) }; }
-  probeCache.set(node.id, { at: Date.now(), result });
-  return result;
+  } catch (error) { result = failureStatus(error); }
+  return setProbe(node, result);
 }
 
 function findNode(id) {
@@ -179,39 +220,29 @@ function findNode(id) {
   return node;
 }
 
-async function listNodes(req, res) {
-  const nodes = readState().nodes;
-  const force = String((req.query || {}).probe || "") === "1";
-  const items = await Promise.all(nodes.map(async (node) => {
-    if (force) return publicNode(node, await probeNode(node));
-    return publicNode(node, cachedProbe(node));
-  }));
-  json(res, 200, { ok: true, nodes: items });
-}
-
-function addNodeRecord(state, name, url, token) {
-  const existing = state.nodes.find((item) => item.url === url);
-  if (existing) { existing.name = name || existing.name; existing.token = secrets.encryptSecret(token, key()); probeCache.delete(existing.id); return existing; }
+function upsertNode(state, fields) {
+  let node = state.nodes.find((item) => fields.machineUuid && item.machineUuid === fields.machineUuid) || state.nodes.find((item) => item.url === fields.url);
+  const box = secrets.encryptSecret(fields.token, key());
+  if (node) {
+    node.name = fields.name || node.name; node.url = fields.url; node.token = box; node.fingerprint = fields.fingerprint;
+    node.machineUuid = fields.machineUuid || node.machineUuid; node.port = fields.port; node.version = fields.version || node.version || "";
+    probeCache.delete(node.id);
+    return node;
+  }
   if (state.nodes.length >= MAX_NODES) fail("too_many_nodes", "节点数量已达上限。", 409);
-  const node = { id: "n_" + crypto.randomBytes(4).toString("hex"), name, url, token: secrets.encryptSecret(token, key()), createdAt: new Date().toISOString() };
+  node = { id: "n_" + crypto.randomBytes(4).toString("hex"), name: fields.name, url: fields.url, token: box, fingerprint: fields.fingerprint, machineUuid: fields.machineUuid || "", port: fields.port, version: fields.version || "", createdAt: nowIso() };
   state.nodes.push(node);
   return node;
 }
 
-async function addNode(req, res) {
-  const body = readBody(req);
-  const name = safeText(body.name, 64) || "远程节点";
-  const url = normalizeUrl(body.url);
-  const token = String(body.token == null ? "" : body.token).trim().replace(/^['"]+|['"]+$/g, "").trim();
-  if (!url) fail("invalid_url", "Agent 地址无效，请填写 http(s)://IP或域名:端口。", 422);
-  if (!token || token.length > 512 || /[\u0000-\u001f\u007f\s]/.test(token)) fail("invalid_token", "Agent Token 无效。", 422);
-  const state = readState();
-  const node = addNodeRecord(state, name, url, token);
-  writeState(state);
-  json(res, 201, { ok: true, node: publicNode(node, await probeNode(node)) });
+async function listNodes(req, res) {
+  const nodes = readState().nodes;
+  const force = String((req.query || {}).probe || "") === "1";
+  const items = await Promise.all(nodes.map(async (node) => publicNode(node, force ? await probeNode(node) : cachedProbe(node))));
+  json(res, 200, { ok: true, nodes: items, cryptoError, pluginVersion: PLUGIN_VERSION });
 }
 
-function deleteNode(req, res) {
+function forgetNode(req, res) {
   const id = String(readBody(req).id || "");
   const state = readState();
   if (!state.nodes.some((item) => item.id === id)) fail("node_not_found", "节点不存在。", 404);
@@ -223,18 +254,18 @@ function deleteNode(req, res) {
 
 // ---- forwarding -----------------------------------------------------------
 
-function agentUrl(node, action) {
-  const jail = JAIL_STATUS.exec(action);
-  return node.url + "/agent/api/" + (jail ? "autoban_jails/" + encodeURIComponent(jail[1]) + "/status" : action);
-}
-
 function allowed(method, action) {
   return typeof action === "string" && (JAIL_STATUS.test(action) ? method === "GET" : (method === "GET" ? GET_ACTIONS : POST_ACTIONS).has(action));
 }
 
+function agentPath(action) {
+  const jail = JAIL_STATUS.exec(action);
+  return "/agent/api/" + (jail ? "autoban_jails/" + encodeURIComponent(jail[1]) + "/status" : action);
+}
+
 async function forward(res, node, method, action, query, body) {
   if (!allowed(method, action)) fail("unsupported_action", "不支持的 Agent 操作。", 400);
-  let url = agentUrl(node, action);
+  let requestPath = agentPath(action);
   if (query) {
     const params = [];
     for (const [name, raw] of Object.entries(query)) {
@@ -245,22 +276,22 @@ async function forward(res, node, method, action, query, body) {
       if (String(value).length > 4096) fail("invalid_query", "查询参数过长。", 400);
       params.push(encodeURIComponent(name) + "=" + encodeURIComponent(String(value)));
     }
-    if (params.length) url += "?" + params.join("&");
+    if (params.length) requestPath += "?" + params.join("&");
   }
   let answer;
-  try { answer = await callAgent(node, method, url, body, FORWARD_TIMEOUT_MS); }
+  try { answer = await callAgent(node, method, requestPath, body, FORWARD_TIMEOUT_MS); }
   catch (error) {
-    const message = failureText(error);
-    probeCache.set(node.id, { at: Date.now(), result: { online: false, status: "offline", message } });
-    json(res, 502, { error: true, code: "agent_unreachable", message });
+    const status = failureStatus(error);
+    setProbe(node, status);
+    json(res, 502, { error: true, code: error && error.code === "fingerprint_mismatch" ? "agent_certificate" : error && error.code === "token_decrypt_failed" ? "agent_auth" : "agent_unreachable", message: status.message });
     return;
   }
   if (answer.status === 401 || answer.status === 403) {
-    probeCache.set(node.id, { at: Date.now(), result: { online: false, status: "auth", message: "Token 无效" } });
+    setProbe(node, { online: false, status: "auth", message: "Token 无效" });
     json(res, 502, { error: true, code: "agent_auth", message: "Agent Token 无效" });
     return;
   }
-  if ([502, 503, 504].includes(answer.status)) probeCache.set(node.id, { at: Date.now(), result: { online: false, status: "offline", message: safeText(answer.body.message || "无法连接", 120) } });
+  if ([502, 503, 504].includes(answer.status)) setProbe(node, { online: false, status: "offline", message: safeText(answer.body.message || "无法连接", 120) });
   json(res, answer.status, answer.body);
 }
 
@@ -276,7 +307,7 @@ function forwardPost(req, res) {
   return forward(res, node, "POST", String(body.action || ""), null, body.body || {});
 }
 
-// ---- online update (same flow as KNS: check GitHub, download + verify, the page uploads it to Komari) ----
+// ---- online update of this plugin (same flow as KNS) ----------------------
 
 function parseSemver(value) {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(value || "").trim());
@@ -305,7 +336,7 @@ async function checkUpdate(_req, res) {
   try {
     const response = await fetch("https://api.github.com/repos/" + REPO + "/releases/latest", githubOptions(controller));
     if (response && response.status === 404) {
-      return json(res, 200, { ok: true, currentVersion: PLUGIN_VERSION, latestVersion: "", updateAvailable: false, noRelease: true, sourceUrl: "https://github.com/" + REPO, checkedAt: new Date().toISOString() });
+      return json(res, 200, { ok: true, currentVersion: PLUGIN_VERSION, latestVersion: "", updateAvailable: false, noRelease: true, sourceUrl: "https://github.com/" + REPO, checkedAt: nowIso() });
     }
     if (!response || !response.ok) fail("update_check_failed", "无法检查更新：GitHub 返回 HTTP " + (response && response.status || "未知") + "。", 502);
     release = await response.json();
@@ -320,7 +351,7 @@ async function checkUpdate(_req, res) {
   json(res, 200, {
     ok: true, currentVersion: PLUGIN_VERSION, latestVersion: latest, updateAvailable,
     sourceUrl: "https://github.com/" + REPO, latestUrl: safeText(release.html_url || "https://github.com/" + REPO + "/releases", 300),
-    publishedAt: safeText(release.published_at || "", 40), checkedAt: new Date().toISOString(),
+    publishedAt: safeText(release.published_at || "", 40), checkedAt: nowIso(),
   });
 }
 
@@ -367,7 +398,29 @@ async function downloadUpdate(req, res) {
   } finally { if (timer) clearTimeout(timer); }
 }
 
-// ---- install the waf-panel agent on a Komari machine ---------------------------
+// ---- latest waf-panel agent version ----------------------------------------
+
+async function latestAgentVersion(force) {
+  if (!force && latestAgent.version && Date.now() - latestAgent.at < 10 * 60 * 1000) return latestAgent.version;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const response = await fetch("https://api.github.com/repos/" + AGENT_REPO + "/commits/main", githubOptions(controller));
+    if (response && response.ok) {
+      const payload = await response.json();
+      const sha = String(payload && payload.sha || "");
+      if (/^[0-9a-f]{40}$/.test(sha)) latestAgent = { at: Date.now(), version: sha.slice(0, 7) };
+    }
+  } catch (_) {} finally { if (timer) clearTimeout(timer); }
+  return latestAgent.version;
+}
+
+async function agentLatestRoute(req, res) {
+  const version = await latestAgentVersion(String((req.query || {}).force || "") === "1");
+  json(res, 200, { ok: true, latest: version, checkedAt: latestAgent.at ? new Date(latestAgent.at).toISOString() : "" });
+}
+
+// ---- remote install / upgrade / uninstall through Komari -------------------
 
 function exitCode(value) {
   if (!value || typeof value !== "object") return undefined;
@@ -390,11 +443,24 @@ function collectStrings(value, out, seen) {
 
 function taskText(value) { const out = []; collectStrings(value, out, new Set()); return out.join("\n"); }
 
-function tailOf(value, secret) {
-  let text = taskText(value);
-  if (secret) text = text.split(secret).join("***");
-  const lines = text.replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).map((line) => line.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim()).filter(Boolean);
+function tailOf(value) {
+  const lines = taskText(value).replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/)
+    .filter((line) => !line.includes("WAFPLUGIN_INFO="))
+    .map((line) => line.replace(/("token"\s*:\s*")[^"]+/g, "$1***").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim()).filter(Boolean);
   return lines.slice(-6).join(" | ").slice(0, 480);
+}
+
+function extractInfo(result) {
+  const match = taskText(result).match(/WAFPLUGIN_INFO=(\{[^\r\n]*\})/);
+  if (!match) return null;
+  let info;
+  try { info = JSON.parse(match[1]); } catch (_) { return null; }
+  if (!info || typeof info !== "object") return null;
+  const token = String(info.token || "");
+  const port = Number(info.port);
+  if (!/^[A-Za-z0-9_-]{16,200}$/.test(token) || !Number.isInteger(port) || port < 1024 || port > 65535 || !validFingerprint(info.fingerprint)) return null;
+  const version = /^[0-9a-f]{0,40}$/.test(String(info.version || "")) ? String(info.version || "") : "";
+  return { token, port, fingerprint: displayFingerprint(info.fingerprint), version };
 }
 
 function checkTwoFactor(value) {
@@ -437,54 +503,33 @@ async function komariMachines() {
   });
 }
 
+const KIND_TEXT = { install: "安装", upgrade: "升级", uninstall: "卸载" };
+
 function safeJob(job) {
-  return { id: job.id, machineUuid: job.machineUuid, machineName: job.machineName, url: job.url, port: job.port, state: job.state, message: job.message || "", createdAt: job.createdAt, updatedAt: job.updatedAt };
+  return { id: job.id, kind: job.kind || "install", machineUuid: job.machineUuid, machineName: job.machineName, url: job.url || "", port: job.port, state: job.state, message: job.message || "", nodeId: job.nodeId || "", createdAt: job.createdAt, updatedAt: job.updatedAt };
 }
 
-function urlHost(host) { return host.includes(":") ? "[" + host + "]" : host; }
-
-function validHost(value) {
-  const net = require("net");
-  if (net.isIP(value)) return true;
-  return value.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value);
+async function listMachinesRoute(_req, res) {
+  const machines = await komariMachines();
+  const nodes = readState().nodes;
+  json(res, 200, { ok: true, machines: machines.map((item) => ({ ...item, nodeId: (nodes.find((node) => node.machineUuid === item.uuid) || {}).id || "" })) });
 }
-
-function closeJob(job) { delete job.tokenBox; job.updatedAt = new Date().toISOString(); }
-
-async function listMachinesRoute(_req, res) { json(res, 200, { ok: true, machines: await komariMachines() }); }
 
 function listJobsRoute(_req, res) {
-  const jobs = readState().jobs.slice().reverse().slice(0, 20).map(safeJob);
-  json(res, 200, { ok: true, jobs });
+  json(res, 200, { ok: true, jobs: readState().jobs.slice().reverse().slice(0, 20).map(safeJob) });
 }
 
-async function startInstall(req, res) {
-  const body = readBody(req);
-  const uuid = String(body.machineUuid || "").toLowerCase();
-  if (!UUID_RE.test(uuid)) fail("invalid_machine", "机器标识无效。", 400);
-  const port = body.port == null || body.port === "" ? 10087 : Number(body.port);
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) fail("invalid_port", "端口必须是 1024–65535 的整数。", 400);
-  const override = String(body.host == null ? "" : body.host).trim().replace(/^\[|\]$/g, "");
-  if (override && !validHost(override)) fail("invalid_host", "地址必须是域名或 IP。", 400);
-  const twoFactor = checkTwoFactor(body.twoFactorCode);
-  const machine = (await komariMachines()).find((item) => item.uuid === uuid);
-  if (!machine) fail("machine_not_found", "Komari 里没有这台机器。", 404);
-  if (!machine.online) fail("machine_offline", "这台机器当前离线，无法安装。", 409);
-  const host = override || machine.ipv4 || machine.ipv6;
-  if (!host) fail("no_address", "这台机器没有可用地址，请在「Agent 地址」里手动填写。", 422);
+// Sends the remote command and records what Komari answered. Installs are idempotent, so an unclear outcome can simply be retried.
+async function startRemoteJob(kind, machine, spec) {
   const state = readState();
-  if (state.jobs.some((item) => item.machineUuid === uuid && ACTIVE_JOB.includes(item.state))) fail("job_active", "这台机器已有未完成的安装任务。", 409);
-  const url = "http://" + urlHost(host) + ":" + port;
-  const token = crypto.randomBytes(32).toString("hex");
-  const now = new Date().toISOString();
-  const job = { id: "j_" + crypto.randomBytes(5).toString("hex"), machineUuid: uuid, machineName: machine.name, url, port, state: "authorized", message: "任务已授权，正在发送到机器。", tokenBox: secrets.encryptSecret(token, key()), taskId: "", createdAt: now, updatedAt: now };
+  if (state.jobs.some((item) => item.machineUuid === machine.uuid && ACTIVE_JOB.includes(item.state))) fail("job_active", "这台机器已有未完成的任务。", 409);
+  const stamp = nowIso();
+  const job = { id: "j_" + crypto.randomBytes(5).toString("hex"), kind, machineUuid: machine.uuid, machineName: machine.name, url: spec.url || "", port: spec.port, nodeId: spec.nodeId || "", state: "authorized", message: "任务已授权，正在发送到机器。", taskId: "", createdAt: stamp, updatedAt: stamp };
   state.jobs.push(job);
   while (state.jobs.length > MAX_JOBS) state.jobs.shift();
   writeState(state);
-  // The token is hex, so it needs no shell quoting. pipefail makes a failed download fail the job.
-  const command = 'bash -o pipefail -c "curl -fsSL ' + INSTALL_SCRIPT_URL + ' | bash -s -- --role agent --port ' + port + ' --agent-token ' + token + ' -y"';
-  const params = { command, clients: [uuid] };
-  if (twoFactor) params["2fa_code"] = twoFactor;
+  const params = { command: buildRemoteCommand(kind, { port: spec.port, removeAutoban: spec.removeAutoban }), clients: [machine.uuid] };
+  if (spec.twoFactor) params["2fa_code"] = spec.twoFactor;
   let result = null, code = "";
   try { result = await server.call("admin:exec", params); }
   catch (error) { code = String(error && error.code != null ? error.code : "rpc_error").slice(0, 32); }
@@ -495,14 +540,48 @@ async function startInstall(req, res) {
     if (code) {
       const rejected = ["-32040", "-32041"].includes(code);
       saved.state = rejected ? "failed" : "needs_reconcile";
-      saved.message = code === "-32040" ? "Komari 拒绝远程命令：需要管理员重新认证（可填 2FA 验证码）。" : code === "-32041" ? "Komari 拒绝远程命令：权限不足或远程控制未启用。" : "Komari 未确认命令是否送达（" + code + "），请先核查机器状态。";
-      closeJob(saved);
+      saved.message = code === "-32040" ? "Komari 拒绝远程命令：需要管理员重新认证（可填 2FA 验证码）。" : code === "-32041" ? "Komari 拒绝远程命令：权限不足或远程控制未启用。" : "Komari 未确认命令是否送达（" + code + "），请先核查机器状态；" + KIND_TEXT[kind] + "可以安全重试。";
     } else if (!taskId) {
-      saved.state = "needs_reconcile"; saved.message = "Komari 未返回任务编号，无法确认命令是否送达，请先核查机器状态。"; closeJob(saved);
-    } else { saved.taskId = taskId; saved.state = "dispatched"; saved.message = "已发送，等待安装完成。"; saved.updatedAt = new Date().toISOString(); }
+      saved.state = "needs_reconcile"; saved.message = "Komari 未返回任务编号，无法确认命令是否送达，请先核查机器状态；" + KIND_TEXT[kind] + "可以安全重试。";
+    } else { saved.taskId = taskId; saved.state = "dispatched"; saved.message = "已发送，等待" + KIND_TEXT[kind] + "完成。"; }
+    saved.updatedAt = nowIso();
     writeState(fresh);
   }
-  json(res, 202, { ok: true, job: safeJob(saved || job) });
+  return saved || job;
+}
+
+async function machineFor(uuid) {
+  if (!UUID_RE.test(uuid)) fail("invalid_machine", "机器标识无效。", 400);
+  const machine = (await komariMachines()).find((item) => item.uuid === uuid);
+  if (!machine) fail("machine_not_found", "Komari 里没有这台机器。", 404);
+  if (!machine.online) fail("machine_offline", "这台机器当前离线，无法操作。", 409);
+  return machine;
+}
+
+async function installRoute(req, res) {
+  const body = readBody(req);
+  const uuid = String(body.machineUuid || "").toLowerCase();
+  const port = body.port == null || body.port === "" ? 10087 : Number(body.port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) fail("invalid_port", "端口必须是 1024–65535 的整数。", 400);
+  const override = String(body.host == null ? "" : body.host).trim().replace(/^\[|\]$/g, "");
+  if (override && !validHost(override)) fail("invalid_host", "地址必须是域名或 IP。", 400);
+  const twoFactor = checkTwoFactor(body.twoFactorCode);
+  const machine = await machineFor(uuid);
+  // Private / internal addresses are allowed on purpose: the console may reach the agent over a LAN or VPN.
+  const host = override || machine.ipv4 || machine.ipv6;
+  if (!host) fail("no_address", "这台机器没有可用地址，请在「Agent 地址」里手动填写。", 422);
+  const job = await startRemoteJob("install", machine, { port, twoFactor, url: "https://" + urlHost(host) + ":" + port });
+  json(res, 202, { ok: true, job: safeJob(job) });
+}
+
+async function nodeAction(kind, req, res) {
+  const body = readBody(req);
+  const node = findNode(body.nodeId);
+  if (!node.machineUuid) fail("no_machine", "这个节点不是通过 Komari 机器安装的，无法远程" + KIND_TEXT[kind] + "。", 409);
+  const twoFactor = checkTwoFactor(body.twoFactorCode);
+  const machine = await machineFor(node.machineUuid);
+  const job = await startRemoteJob(kind, machine, { port: node.port || 10087, twoFactor, url: node.url, nodeId: node.id, removeAutoban: kind === "uninstall" && body.removeAutoban === true });
+  json(res, 202, { ok: true, job: safeJob(job) });
 }
 
 async function pollJobs() {
@@ -518,30 +597,42 @@ async function pollJobs() {
     }
     const state = readState();
     let changed = false;
-    const created = [];
+    const touched = [];
+    const finish = (job, jobState, message) => { job.state = jobState; job.message = message; job.updatedAt = nowIso(); changed = true; };
     for (const item of results) {
       const job = state.jobs.find((entry) => entry.id === item.id);
       if (!job || !ACTIVE_JOB.includes(job.state)) continue;
-      if (item.timeout) { job.state = "timed_out"; job.message = "任务超过 30 分钟仍未完成。"; closeJob(job); changed = true; continue; }
+      const kind = job.kind || "install";
+      if (item.timeout) { finish(job, "timed_out", "任务超过 30 分钟仍未完成。"); continue; }
       if (item.errorCode) {
-        if (["-32040", "-32041"].includes(item.errorCode)) { job.state = "needs_reconcile"; job.message = "Komari 拒绝读取任务结果，请检查管理员认证和远程控制权限。"; closeJob(job); changed = true; }
+        if (["-32040", "-32041"].includes(item.errorCode)) finish(job, "needs_reconcile", "Komari 拒绝读取任务结果，请检查管理员认证和远程控制权限。");
         continue;
       }
       const code = exitCode(item.result);
-      if (code === undefined) { if (job.state === "dispatched") { job.state = "running"; job.message = "正在安装…"; job.updatedAt = new Date().toISOString(); changed = true; } continue; }
-      let token = "";
-      try { token = secrets.decryptSecret(job.tokenBox, key()); } catch (_) {}
-      if (code !== 0) { job.state = "failed"; job.message = "安装失败（退出码 " + code + "）：" + (tailOf(item.result, token) || "没有输出"); closeJob(job); changed = true; continue; }
-      if (!token) { job.state = "needs_reconcile"; job.message = "安装已执行，但令牌无法还原，请手动添加节点。"; closeJob(job); changed = true; continue; }
+      if (code === undefined) { if (job.state === "dispatched") finish(job, "running", "正在" + KIND_TEXT[kind] + "…"); continue; }
+      if (code !== 0) { finish(job, "failed", KIND_TEXT[kind] + "失败（退出码 " + code + "）：" + (tailOf(item.result) || "没有输出")); continue; }
+      if (kind === "uninstall") {
+        if (!/WAFPLUGIN_UNINSTALLED=1/.test(taskText(item.result))) { finish(job, "needs_reconcile", "命令已执行完毕，但没有读到卸载确认，请核查机器后重试。"); continue; }
+        state.nodes = state.nodes.filter((node) => node.id !== job.nodeId);
+        probeCache.delete(job.nodeId);
+        finish(job, "succeeded", "已卸载，节点记录已移除。");
+        continue;
+      }
+      const info = extractInfo(item.result);
+      if (!info) { finish(job, "needs_reconcile", KIND_TEXT[kind] + "命令已执行完毕，但没有读到 Agent 信息，可能输出被截断：" + (tailOf(item.result) || "没有输出") + "。重试" + KIND_TEXT[kind] + "是安全的。"); continue; }
       try {
-        const node = addNodeRecord(state, job.machineName, job.url, token);
-        job.nodeId = node.id; job.state = "succeeded"; job.message = "已安装，节点已加入列表。";
-        created.push(node);
-      } catch (error) { job.state = "needs_reconcile"; job.message = "已安装，但加入节点失败：" + safeText(error.message, 120); }
-      closeJob(job); changed = true;
+        const existing = kind === "upgrade" ? state.nodes.find((node) => node.id === job.nodeId) : null;
+        const hostPart = /^https:\/\/(.+):\d+$/.exec(job.url || "");
+        if (!hostPart) { finish(job, "needs_reconcile", "任务里缺少 Agent 地址，请重试。"); continue; }
+        const changedCert = !!existing && !!existing.fingerprint && normalizeFingerprint(existing.fingerprint) !== normalizeFingerprint(info.fingerprint);
+        const node = upsertNode(state, { name: existing ? existing.name : job.machineName, url: "https://" + hostPart[1] + ":" + info.port, token: info.token, fingerprint: info.fingerprint, machineUuid: job.machineUuid, port: info.port, version: info.version });
+        job.nodeId = node.id;
+        touched.push(node);
+        finish(job, "succeeded", kind === "upgrade" ? "已升级" + (info.version ? "到 " + info.version : "") + (changedCert ? "（证书已更换，指纹已更新）" : "") + "。" : "已安装，节点已加入列表。");
+      } catch (error) { finish(job, "needs_reconcile", "已" + KIND_TEXT[kind] + "，但保存节点失败：" + safeText(error.message, 120)); }
     }
     if (changed) writeState(state);
-    for (const node of created) await probeNode(node);
+    for (const node of touched) await probeNode(node);
   } finally { pollBusy = false; }
 }
 
@@ -562,19 +653,23 @@ function registerAdmin(method, suffix, handler, write) {
 function load() {
   fs.mkdirSync(path.join(__storageDir__, "waf"), { recursive: true, mode: 0o700 });
   key();
+  cryptoError = cryptoSelfTest();
+  if (cryptoError) console.error("[WAF] crypto self-test failed:", cryptoError);
   registerAdmin("GET", "/admin/nodes", listNodes, false);
-  registerAdmin("POST", "/admin/nodes", addNode, true);
-  registerAdmin("POST", "/admin/nodes/delete", deleteNode, true);
+  registerAdmin("POST", "/admin/nodes/forget", forgetNode, true);
   registerAdmin("GET", "/admin/agent", forwardGet, false);
   registerAdmin("POST", "/admin/agent", forwardPost, true);
   registerAdmin("GET", "/admin/machines", listMachinesRoute, false);
   registerAdmin("GET", "/admin/jobs", listJobsRoute, false);
-  registerAdmin("POST", "/admin/install", startInstall, true);
-  server.cron("@every 15s", () => { pollJobs().catch((error) => console.error("[WAF] install poll failed:", safeText(error && error.message || error, 160))); });
+  registerAdmin("POST", "/admin/install", installRoute, true);
+  registerAdmin("POST", "/admin/upgrade", (req, res) => nodeAction("upgrade", req, res), true);
+  registerAdmin("POST", "/admin/uninstall", (req, res) => nodeAction("uninstall", req, res), true);
+  registerAdmin("GET", "/admin/agent-latest", agentLatestRoute, false);
   registerAdmin("GET", "/admin/update/check", checkUpdate, false);
   registerAdmin("GET", "/admin/update-package", downloadUpdate, false);
+  server.cron("@every 15s", () => { pollJobs().catch((error) => console.error("[WAF] job poll failed:", safeText(error && error.message || error, 160))); });
 }
 
-function unload() { probeCache.clear(); masterKey = null; pollBusy = false; }
+function unload() { probeCache.clear(); masterKey = null; pollBusy = false; transport = defaultTransport; latestAgent = { at: 0, version: "" }; }
 
-module.exports = { load, unload };
+module.exports = { load, unload, _test: { setTransport(fn) { transport = fn || defaultTransport; } } };
