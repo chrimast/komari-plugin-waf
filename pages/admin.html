@@ -524,7 +524,7 @@ async function page_nodes(){
   if((_nodesCache.nodes||[]).length) renderNodesPage(_nodesCache);
   const d=await loadNodes({probe:true}); if(!navRequestAlive(seq))return;
   if(!d||d.error){setMain(`<h1>节点</h1><div class="card"><p>${escapeHtml((d&&d.message)||'读取节点失败')}</p></div>`);return}
-  renderNodesPage(d);
+  renderNodesPage(d);loadInstallCard();
 }
 function renderNodesPage(d){
   const rows=(d.nodes||[]).map(n=>{
@@ -540,7 +540,19 @@ function renderNodesPage(d){
 <div class="form-group"><label>名称</label><input id="nodeName" placeholder="例如：香港 1"></div>
 <div class="form-group"><label>Agent 地址</label><input id="nodeUrl" placeholder="http://IP:10087"></div>
 <div class="form-group"><label>Agent Token</label><input id="nodeToken" type="password" autocomplete="off" placeholder="安装时打印的 Token"></div>
-<button class="btn btn-primary btn-sm" onclick="addRemoteNode()">添加</button></div></div>`);
+<button class="btn btn-primary btn-sm" onclick="addRemoteNode()">添加</button></div>
+<div class="card" id="installCard"><h3 class="section-title">从 Komari 机器安装</h3>
+<p class="hint">通过 Komari 在所选机器上以 root 运行 waf-panel 官方安装脚本（agent 模式），完成后自动加入节点。机器需已装 1Panel、OpenResty、Docker 并使用 systemd。Token 会出现在远程命令参数里，建议安装后用防火墙限制 Agent 端口的来源 IP。</p>
+<div class="form-group"><label>机器</label><select id="installMachine"><option value="">加载中…</option></select></div>
+<div class="form-group"><label>Agent 端口</label><input id="installPort" type="number" min="1024" max="65535" value="10087"></div>
+<div class="form-group"><label>Agent 地址（可选）</label><input id="installHost" placeholder="留空使用机器的 IPv4/IPv6"></div>
+<div class="form-group"><label>2FA 验证码（Komari 要求时填）</label><input id="installTwoFactor" inputmode="numeric" autocomplete="off" placeholder="6–8 位数字"></div>
+<button class="btn btn-primary btn-sm" id="installBtn" onclick="startInstall()">安装</button>
+<div id="installJobs" style="margin-top:10px"></div></div>
+<div class="card"><h3 class="section-title">插件更新</h3>
+<p class="hint">更新包从官方 GitHub 发布页下载并校验后，由 Komari 替换并重启插件。升级期间页面会短暂中断。</p>
+<div class="row"><button class="btn btn-sm" id="pluginCheckBtn" onclick="checkPluginUpdate()">检查更新</button><button class="btn btn-primary btn-sm" id="pluginInstallBtn" onclick="installPluginUpdate()" hidden></button></div>
+<div class="hint" id="pluginUpdateStatus" style="margin-top:8px"></div></div></div>`);
 }
 async function addRemoteNode(){
   const r=await api('nodes',{method:'POST',body:{name:$('#nodeName').value.trim(),url:$('#nodeUrl').value.trim(),token:$('#nodeToken').value.trim()}});
@@ -558,6 +570,99 @@ async function removeNode(id){
   const r=await api('nodes/delete',{method:'POST',body:{id}});
   if(r&&r.ok){ if(_nodesCache.current_id===id)_nodesCache.current_id=''; toast('已删除'); page_nodes(); }
   else toast((r&&r.message)||'删除失败','error');
+}
+
+let _installTimer=null;
+async function loadInstallCard(){
+  const sel=$('#installMachine');if(!sel)return;
+  try{
+    const r=await fetch(API_BASE+'/machines',{credentials:'same-origin',cache:'no-store'});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||j.error)throw new Error(j.message||'读取机器失败');
+    const list=j.machines||[];
+    sel.innerHTML=list.length?list.map(m=>`<option value="${escapeHtml(m.uuid)}"${m.online?'':' disabled'}>${escapeHtml(m.name)} · ${escapeHtml(m.ipv4||m.ipv6||'无地址')}${m.online?'':'（离线）'}</option>`).join(''):'<option value="">Komari 里没有机器</option>';
+  }catch(e){sel.innerHTML=`<option value="">${escapeHtml(e.message||'读取失败')}</option>`}
+  refreshInstallJobs();
+}
+async function refreshInstallJobs(){
+  const box=$('#installJobs');if(!box)return;
+  try{
+    const r=await fetch(API_BASE+'/jobs',{credentials:'same-origin',cache:'no-store'});
+    const j=await r.json().catch(()=>({}));
+    const jobs=j.jobs||[];
+    box.innerHTML=jobs.map(x=>{const cls=x.state==='succeeded'?'badge-success':(['failed','timed_out','needs_reconcile'].includes(x.state)?'badge-danger':'badge-warn');return `<div class="node-status-note"><span class="badge ${cls}">${escapeHtml(x.state)}</span> ${escapeHtml(x.machineName||'')} → ${escapeHtml(x.url||'')}<div>${escapeHtml(x.message||'')}</div></div>`}).join('');
+    const active=jobs.some(x=>['authorized','dispatched','running'].includes(x.state));
+    clearTimeout(_installTimer);
+    if(active&&$('#installJobs'))_installTimer=setTimeout(refreshInstallJobs,5000);
+    else if(jobs.length&&jobs[0].state==='succeeded'){loadNodes({probe:true})}
+  }catch(e){}
+}
+async function startInstall(){
+  const uuid=$('#installMachine').value;if(!uuid)return toast('请先选择机器','error');
+  const body={machineUuid:uuid,port:Number($('#installPort').value)||10087};
+  const host=$('#installHost').value.trim();if(host)body.host=host;
+  const tf=$('#installTwoFactor').value.trim();if(tf)body.twoFactorCode=tf;
+  const name=$('#installMachine').selectedOptions[0].textContent;
+  if(!confirm('在 '+name+' 上以 root 安装 waf-panel agent？这会安装依赖并创建 systemd 服务。'))return;
+  const btn=$('#installBtn');btn.disabled=true;
+  try{
+    const r=await fetch(API_BASE+'/install',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||j.error)toast(j.message||'安装失败','error');else toast('已发送，等待安装完成');
+    $('#installTwoFactor').value='';
+  }catch(e){toast(String(e.message||e),'error')}
+  btn.disabled=false;refreshInstallJobs();
+}
+
+let _pendingPluginVersion='';
+function pluginStatus(text,type){const e=$('#pluginUpdateStatus');if(e){e.textContent=text;e.style.color=type==='error'?'var(--danger)':''}}
+async function checkPluginUpdate(){
+  const btn=$('#pluginInstallBtn');_pendingPluginVersion='';if(btn)btn.hidden=true;
+  pluginStatus('正在检查 GitHub 最新发布…');
+  try{
+    const r=await fetch(API_BASE+'/update/check',{credentials:'same-origin',cache:'no-store'});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||j.error)throw new Error(j.message||'检查失败（HTTP '+r.status+'）');
+    if(j.noRelease){pluginStatus('当前 v'+j.currentVersion+'；发布页还没有正式版本。');return}
+    if(j.updateAvailable&&/^\d+\.\d+\.\d+$/.test(j.latestVersion)){_pendingPluginVersion=j.latestVersion;if(btn){btn.textContent='安装 v'+j.latestVersion;btn.hidden=false}pluginStatus('发现新版本 v'+j.latestVersion+'（当前 v'+j.currentVersion+'）。')}
+    else if(j.latestVersion&&j.latestVersion!==j.currentVersion)pluginStatus('当前 v'+j.currentVersion+' 高于发布页最新 v'+j.latestVersion+'，不会自动安装。');
+    else pluginStatus('当前 v'+j.currentVersion+' 已是最新。');
+  }catch(e){pluginStatus(e.message||'无法检查更新。','error')}
+}
+async function pluginUploadRequest(path,body,multipart){
+  const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:multipart?undefined:{'Content-Type':'application/json'},body:multipart?body:JSON.stringify(body)});
+  let p;try{p=await r.json()}catch(_){throw new Error('Komari 返回了无法读取的上传结果。')}
+  if(!r.ok||p.status!=='success')throw new Error(p.message||'Komari 插件上传失败。');
+  return p.data;
+}
+async function installPluginUpdate(){
+  const version=_pendingPluginVersion;
+  if(!version)return;
+  if(!confirm('安装 WAF 总控 v'+version+'？将下载并校验更新包，再由 Komari 替换并重启插件，页面会短暂中断。'))return;
+  const checkBtn=$('#pluginCheckBtn'),installBtn=$('#pluginInstallBtn');
+  if(checkBtn)checkBtn.disabled=true;if(installBtn)installBtn.disabled=true;
+  let uploadId='',merging=false;
+  try{
+    pluginStatus('正在下载并校验更新包…');
+    const r=await fetch(API_BASE+'/update-package?version='+encodeURIComponent(version),{credentials:'same-origin',cache:'no-store'});
+    if(!r.ok){let p;try{p=await r.json()}catch(_){}throw new Error(p&&p.message||'无法下载插件更新包。')}
+    const blob=await r.blob();if(!blob.size)throw new Error('插件更新包为空。');
+    const init=await pluginUploadRequest('/api/admin/upload/init',{purpose:'plugin',size:blob.size,filename:'waf-panel.zip'});
+    uploadId=String(init&&init.upload_id||'');const chunk=Number(init&&init.chunk_size);
+    if(!uploadId||!Number.isSafeInteger(chunk)||chunk<1||chunk>8*1024*1024)throw new Error('Komari 返回的上传会话无效。');
+    for(let off=0,i=0;off<blob.size;off+=chunk,i++){
+      const form=new FormData();form.append('upload_id',uploadId);form.append('chunk_index',String(i));form.append('chunk_data',blob.slice(off,off+chunk),'waf-panel.zip');
+      await pluginUploadRequest('/api/admin/upload/chunk',form,true);
+    }
+    pluginStatus('正在安装更新，插件即将重启…');
+    merging=true;await pluginUploadRequest('/api/admin/upload/merge',{upload_id:uploadId});
+    pluginStatus('更新已提交，正在重新加载页面…');
+    setTimeout(()=>location.reload(),1500);
+  }catch(e){
+    if(uploadId&&!merging){try{await pluginUploadRequest('/api/admin/upload/cancel',{upload_id:uploadId})}catch(_){}}
+    pluginStatus(e.message||'更新失败。','error');
+    if(checkBtn)checkBtn.disabled=false;if(installBtn)installBtn.disabled=false;
+  }
 }
 loadNodes().then(()=>nav(pageFromHash()));
 </script>
