@@ -5,7 +5,6 @@ const path = require("path");
 const crypto = require("crypto");
 const net = require("net");
 const server = require("server");
-const secrets = require("./crypto");
 const { URL: URLConstructor } = require("./url");
 const { GET_ACTIONS, POST_ACTIONS, JAIL_STATUS } = require("./actions");
 const { pinnedRequest, validFingerprint, displayFingerprint, normalizeFingerprint } = require("./agent-client");
@@ -27,9 +26,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_RESPONSE_CHARS = 4 * 1024 * 1024;
 const API = "/api/waf";
 
-let masterKey = null;
 let pollBusy = false;
-let cryptoError = "";
+let storageError = "";
 let latestAgent = { at: 0, version: "" };
 const probeCache = new Map();
 
@@ -115,21 +113,23 @@ function writeState(state) {
   fs.renameSync(temporary, file);
 }
 
-function key() {
-  if (!masterKey) masterKey = secrets.getMasterKey(__storageDir__);
-  return masterKey;
-}
-
-function cryptoSelfTest() {
+// Tokens are kept as plain strings in the 0600 state file (same model as KNS). The earlier AES key file
+// could not be read back reliably inside Komari's plugin runtime, which made every saved token unreadable.
+function storageSelfTest() {
+  const file = path.join(__storageDir__, "waf", ".selftest-" + crypto.randomBytes(4).toString("hex"));
   try {
-    const box = secrets.encryptSecret("self-test", key());
-    return secrets.decryptSecret(box, key()) === "self-test" ? "" : "加解密自检结果不一致";
-  } catch (error) { return safeText(error && error.message || error, 160) || "加解密自检失败"; }
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, "ok", { mode: 0o600 });
+    const same = fs.readFileSync(file, "utf8") === "ok";
+    return same ? "" : "写入后读回的内容不一致";
+  } catch (error) { return safeText(error && error.message || error, 160) || "存储目录不可写"; }
+  finally { try { fs.unlinkSync(file); } catch (_) {} }
 }
 
 function tokenOf(node) {
-  try { return secrets.decryptSecret(node.token, key()); }
-  catch (error) { throw Object.assign(new Error("无法解密已保存的 Agent Token（" + safeText(error && error.message, 80) + "）"), { code: "token_decrypt_failed" }); }
+  if (typeof node.token === "string" && node.token) return node.token;
+  const hint = node.machineUuid ? "请在节点表点“升级”重新取回令牌。" : "请移除记录后从 Komari 机器重新安装。";
+  throw Object.assign(new Error("旧版加密保存的 Agent Token 无法读取。" + hint), { code: "token_decrypt_failed" });
 }
 
 // ---- nodes ----------------------------------------------------------------
@@ -222,15 +222,14 @@ function findNode(id) {
 
 function upsertNode(state, fields) {
   let node = state.nodes.find((item) => fields.machineUuid && item.machineUuid === fields.machineUuid) || state.nodes.find((item) => item.url === fields.url);
-  const box = secrets.encryptSecret(fields.token, key());
   if (node) {
-    node.name = fields.name || node.name; node.url = fields.url; node.token = box; node.fingerprint = fields.fingerprint;
+    node.name = fields.name || node.name; node.url = fields.url; node.token = fields.token; node.fingerprint = fields.fingerprint;
     node.machineUuid = fields.machineUuid || node.machineUuid; node.port = fields.port; node.version = fields.version || node.version || "";
     probeCache.delete(node.id);
     return node;
   }
   if (state.nodes.length >= MAX_NODES) fail("too_many_nodes", "节点数量已达上限。", 409);
-  node = { id: "n_" + crypto.randomBytes(4).toString("hex"), name: fields.name, url: fields.url, token: box, fingerprint: fields.fingerprint, machineUuid: fields.machineUuid || "", port: fields.port, version: fields.version || "", createdAt: nowIso() };
+  node = { id: "n_" + crypto.randomBytes(4).toString("hex"), name: fields.name, url: fields.url, token: fields.token, fingerprint: fields.fingerprint, machineUuid: fields.machineUuid || "", port: fields.port, version: fields.version || "", createdAt: nowIso() };
   state.nodes.push(node);
   return node;
 }
@@ -239,7 +238,7 @@ async function listNodes(req, res) {
   const nodes = readState().nodes;
   const force = String((req.query || {}).probe || "") === "1";
   const items = await Promise.all(nodes.map(async (node) => publicNode(node, force ? await probeNode(node) : cachedProbe(node))));
-  json(res, 200, { ok: true, nodes: items, cryptoError, pluginVersion: PLUGIN_VERSION });
+  json(res, 200, { ok: true, nodes: items, storageError, pluginVersion: PLUGIN_VERSION });
 }
 
 function forgetNode(req, res) {
@@ -405,11 +404,10 @@ async function latestAgentVersion(force) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
   try {
-    const response = await fetch("https://api.github.com/repos/" + AGENT_REPO + "/commits/main", githubOptions(controller));
+    const response = await fetch("https://raw.githubusercontent.com/" + AGENT_REPO + "/main/VERSION", githubOptions(controller));
     if (response && response.ok) {
-      const payload = await response.json();
-      const sha = String(payload && payload.sha || "");
-      if (/^[0-9a-f]{40}$/.test(sha)) latestAgent = { at: Date.now(), version: sha.slice(0, 7) };
+      const text = String(await response.text()).trim();
+      if (/^\d+\.\d+\.\d+$/.test(text)) latestAgent = { at: Date.now(), version: text };
     }
   } catch (_) {} finally { if (timer) clearTimeout(timer); }
   return latestAgent.version;
@@ -459,7 +457,7 @@ function extractInfo(result) {
   const token = String(info.token || "");
   const port = Number(info.port);
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(token) || !Number.isInteger(port) || port < 1024 || port > 65535 || !validFingerprint(info.fingerprint)) return null;
-  const version = /^[0-9a-f]{0,40}$/.test(String(info.version || "")) ? String(info.version || "") : "";
+  const version = /^(\d+\.\d+\.\d+)?$/.test(String(info.version || "")) ? String(info.version || "") : "";
   return { token, port, fingerprint: displayFingerprint(info.fingerprint), version };
 }
 
@@ -652,9 +650,8 @@ function registerAdmin(method, suffix, handler, write) {
 
 function load() {
   fs.mkdirSync(path.join(__storageDir__, "waf"), { recursive: true, mode: 0o700 });
-  key();
-  cryptoError = cryptoSelfTest();
-  if (cryptoError) console.error("[WAF] crypto self-test failed:", cryptoError);
+  storageError = storageSelfTest();
+  if (storageError) console.error("[WAF] storage self-test failed:", storageError);
   registerAdmin("GET", "/admin/nodes", listNodes, false);
   registerAdmin("POST", "/admin/nodes/forget", forgetNode, true);
   registerAdmin("GET", "/admin/agent", forwardGet, false);
@@ -670,6 +667,6 @@ function load() {
   server.cron("@every 15s", () => { pollJobs().catch((error) => console.error("[WAF] job poll failed:", safeText(error && error.message || error, 160))); });
 }
 
-function unload() { probeCache.clear(); masterKey = null; pollBusy = false; transport = defaultTransport; latestAgent = { at: 0, version: "" }; }
+function unload() { probeCache.clear(); pollBusy = false; transport = defaultTransport; latestAgent = { at: 0, version: "" }; }
 
-module.exports = { load, unload, _test: { setTransport(fn) { transport = fn || defaultTransport; } } };
+module.exports = { load, unload, _test: { setTransport(fn) { transport = fn || defaultTransport; }, tokenOf } };

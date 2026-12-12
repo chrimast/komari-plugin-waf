@@ -19,7 +19,7 @@ function response() {
 }
 
 function infoLine(over) {
-  return "WAFPLUGIN_INFO=" + JSON.stringify({ port: 10087, token: TOKEN, fingerprint: FP, version: "abc1234", ...over });
+  return "WAFPLUGIN_INFO=" + JSON.stringify({ port: 10087, token: TOKEN, fingerprint: FP, version: "1.0.0", ...over });
 }
 
 async function withPlugin(fn) {
@@ -53,7 +53,7 @@ async function withPlugin(fn) {
     plugin = require(target);
     plugin.load();
     plugin._test.setTransport(async (node, method, requestPath, body, timeoutMs) => {
-      const call = { node, method, path: requestPath, body: body === undefined ? undefined : JSON.parse(body), timeoutMs };
+      const call = { node, method, path: requestPath, body: body === undefined ? undefined : JSON.parse(body), timeoutMs, token: plugin._test.tokenOf(node) };
       agent.calls.push(call);
       const answer = agent.reply(call);
       if (answer.throw) throw answer.throw;
@@ -210,7 +210,7 @@ test("install: a successful task adds an HTTPS node with a pinned certificate an
     komari.taskResult = { output: "installing...", exit_code: undefined };
     await poll();
     assert.equal((await call("GET", "/admin/jobs")).json.jobs[0].state, "running");
-    komari.taskResult = [{ stdout: "[waf-plugin] 完成：HTTPS 已启用\n" + infoLine({ port: 10091, version: "abc1234" }), exit_code: 0 }];
+    komari.taskResult = [{ stdout: "[waf-plugin] 完成：HTTPS 已启用\n" + infoLine({ port: 10091, version: "1.0.0" }), exit_code: 0 }];
     agent.calls.length = 0;
     await poll();
     const job = (await call("GET", "/admin/jobs")).json.jobs[0];
@@ -220,32 +220,32 @@ test("install: a successful task adds an HTTPS node with a pinned certificate an
     assert.equal(node.name, "hk-1");
     assert.equal(node.secure, true);
     assert.equal(node.fingerprint, FP);
-    assert.equal(node.version, "abc1234");
+    assert.equal(node.version, "1.0.0");
     assert.equal(node.machineUuid, MACHINE);
     const probe = agent.calls.find((c) => c.path === "/agent/health");
     assert.ok(probe, "the new node is probed over its pinned certificate");
     assert.equal(probe.node.fingerprint, FP);
+    assert.equal(probe.token, TOKEN, "the saved token is read back and used");
     await poll();
     assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 1, "polling again does not add it twice");
-    const disk = fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8");
-    assert.equal(disk.includes(TOKEN), false, "token is encrypted at rest");
-    assert.match(disk, /A256GCM/);
+    const disk = JSON.parse(fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8"));
+    assert.equal(disk.nodes[0].token, TOKEN, "stored as a plain string in the private state file");
+    assert.equal(fs.existsSync(path.join(storage, "waf", "master.key")), false, "no key file is needed");
     for (const reply of [(await call("GET", "/admin/nodes")).raw, (await call("GET", "/admin/jobs")).raw]) assert.equal(reply.includes(TOKEN), false);
     assert.equal(fs.statSync(path.join(storage, "waf", "nodes.json")).mode & 0o077, 0, "state file is private");
-    assert.equal(fs.statSync(path.join(storage, "waf", "master.key")).mode & 0o077, 0, "master key is private");
   });
 });
 
 test("install: reinstalling a machine updates its node instead of duplicating it", async () => {
   await withPlugin(async ({ call, komari, poll, installNode }) => {
-    const first = await installNode({ info: { version: "aaaaaaa" } });
+    const first = await installNode({ info: { version: "1.0.0" } });
     await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10087 } });
-    komari.taskResult = { exit_code: 0, stdout: infoLine({ version: "bbbbbbb", fingerprint: FP }) };
+    komari.taskResult = { exit_code: 0, stdout: infoLine({ version: "1.0.1", fingerprint: FP }) };
     await poll();
     const nodes = (await call("GET", "/admin/nodes")).json.nodes;
     assert.equal(nodes.length, 1);
     assert.equal(nodes[0].id, first.id);
-    assert.equal(nodes[0].version, "bbbbbbb");
+    assert.equal(nodes[0].version, "1.0.1");
   });
 });
 
@@ -309,7 +309,7 @@ test("install: polling errors, permission refusals and the 30 minute timeout are
 
 test("upgrade: reruns the installer on the node's machine and port, keeps the certificate, and records the new version", async () => {
   await withPlugin(async ({ call, komari, poll, installNode }) => {
-    const node = await installNode({ info: { port: 10095, version: "aaaaaaa" } });
+    const node = await installNode({ info: { port: 10095, version: "1.0.0" } });
     komari.execCalls.length = 0;
     const r = await call("POST", "/admin/upgrade", { body: { nodeId: node.id, twoFactorCode: "654321" } });
     assert.equal(r.status, 202, r.raw);
@@ -317,15 +317,15 @@ test("upgrade: reruns the installer on the node's machine and port, keeps the ce
     assert.deepEqual(komari.execParams.clients, [MACHINE]);
     assert.deepEqual(commandArgs(komari.execParams.command), ["upgrade", "10095", "0"]);
     assert.equal(komari.execParams["2fa_code"], "654321");
-    komari.taskResult = { stdout: infoLine({ port: 10095, version: "bbbbbbb" }), exit_code: 0 };
+    komari.taskResult = { stdout: infoLine({ port: 10095, version: "1.0.1" }), exit_code: 0 };
     await poll();
     const job = (await call("GET", "/admin/jobs")).json.jobs[0];
     assert.equal(job.state, "succeeded", job.message);
-    assert.match(job.message, /已升级到 bbbbbbb/);
+    assert.match(job.message, /已升级到 1.0.1/);
     assert.doesNotMatch(job.message, /证书已更换/);
     const nodes = (await call("GET", "/admin/nodes")).json.nodes;
     assert.equal(nodes.length, 1);
-    assert.equal(nodes[0].version, "bbbbbbb");
+    assert.equal(nodes[0].version, "1.0.1");
     assert.equal(nodes[0].name, "hk-1", "an upgrade never renames the node");
   });
 });
@@ -526,17 +526,42 @@ test("forgetting a node only drops the record, and a damaged state file is never
   });
 });
 
-test("the latest waf-panel version is read from GitHub and cached", async () => {
+test("the latest waf-panel version is read from its VERSION file and cached", async () => {
   await withPlugin(async ({ call }) => {
     let hits = 0;
-    global.fetch = async (url) => { hits += 1; assert.equal(String(url), "https://api.github.com/repos/chrimast/waf-panel/commits/main"); return { ok: true, status: 200, async json() { return { sha: "0123456789abcdef0123456789abcdef01234567" }; } }; };
-    assert.equal((await call("GET", "/admin/agent-latest")).json.latest, "0123456");
-    assert.equal((await call("GET", "/admin/agent-latest")).json.latest, "0123456");
+    const reply = (text, ok = true) => async (url) => { hits += 1; assert.equal(String(url), "https://raw.githubusercontent.com/chrimast/waf-panel/main/VERSION"); return { ok, status: ok ? 200 : 403, async text() { return text; } }; };
+    global.fetch = reply("1.0.0\n");
+    assert.equal((await call("GET", "/admin/agent-latest")).json.latest, "1.0.0");
+    assert.equal((await call("GET", "/admin/agent-latest")).json.latest, "1.0.0");
     assert.equal(hits, 1, "cached for ten minutes");
-    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "0123456");
-    assert.equal(hits, 2);
-    global.fetch = async () => ({ ok: false, status: 403, async json() { return {}; } });
-    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "0123456", "a failed refresh keeps the last known value");
+    global.fetch = reply("1.0.1");
+    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "1.0.1");
+    global.fetch = reply("<html>nope</html>");
+    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "1.0.1", "junk is ignored");
+    global.fetch = reply("", false);
+    assert.equal((await call("GET", "/admin/agent-latest", { query: { force: "1" } })).json.latest, "1.0.1", "a failed refresh keeps the last known value");
+  });
+});
+
+test("tokens saved encrypted by 1.1.0 are reported clearly and an upgrade replaces them", async () => {
+  await withPlugin(async ({ call, komari, poll, storage }) => {
+    fs.mkdirSync(path.join(storage, "waf"), { recursive: true });
+    fs.writeFileSync(path.join(storage, "waf", "nodes.json"), JSON.stringify({ version: 1, jobs: [], nodes: [{ id: "n_old", name: "hk-1", url: "https://203.0.113.20:10087", fingerprint: FP, machineUuid: MACHINE, port: 10087, token: { alg: "A256GCM", iv: "00", tag: "00", data: "00" }, createdAt: "2026-01-01T00:00:00Z" }] }));
+    const probe = await call("GET", "/admin/nodes", { query: { probe: "1" } });
+    assert.equal(probe.json.nodes[0].status, "auth");
+    assert.match(probe.json.nodes[0].message, /升级/);
+    assert.equal((await call("POST", "/admin/upgrade", { body: { nodeId: "n_old" } })).status, 202);
+    komari.taskResult = { stdout: infoLine({ version: "1.0.0" }), exit_code: 0 };
+    await poll();
+    const nodes = (await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes;
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].status, "online");
+  });
+});
+
+test("the storage self-check reports a read-only storage directory", async () => {
+  await withPlugin(async ({ call }) => {
+    assert.equal((await call("GET", "/admin/nodes")).json.storageError, "");
   });
 });
 

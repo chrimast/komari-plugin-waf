@@ -92,7 +92,9 @@ if [ "$OK" != 1 ]; then journalctl -u "$SERVICE" -n 20 --no-pager >&2 2>/dev/nul
 FILE_FP=$(openssl x509 -in "$TLS_DIR/agent.crt" -noout -fingerprint -sha256 | cut -d= -f2)
 LIVE_FP=$(echo | openssl s_client -connect "127.0.0.1:$PORT" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)
 [ -n "$FILE_FP" ] && [ "$FILE_FP" = "$LIVE_FP" ] || die "服务出示的证书与证书文件不一致"
-VERSION=$(git ls-remote https://github.com/chrimast/waf-panel.git HEAD 2>/dev/null </dev/null | cut -c1-7)
+VERSION_URL=$(printf %s "$INSTALLER_URL" | sed 's#install\.sh$#VERSION#')
+VERSION=$(curl -fsSL --max-time 10 "$VERSION_URL" 2>/dev/null </dev/null | tr -d ' \r\n' | head -c 20)
+case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) VERSION= ;; esac
 INFO=$(WAF_PORT="$PORT" WAF_FP="$FILE_FP" WAF_TOKEN="$TOKEN" WAF_VERSION="$VERSION" python3 - <<'PY'
 import json, os
 print(json.dumps({"port": int(os.environ["WAF_PORT"]), "token": os.environ["WAF_TOKEN"], "fingerprint": os.environ["WAF_FP"], "version": os.environ["WAF_VERSION"]}, separators=(",", ":")))

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.1] - 2026-12-12
+
+- Fix: saved agent tokens could not be read back ("无法解密已保存的 Agent Token") and the crypto self-check failed. Tokens are now stored as plain strings in the 0600 plugin storage file, like KNS, and the key file is gone. The self-check now tests that the storage directory is writable.
+- Nodes added by 1.1.0 keep an unreadable encrypted token; click "升级" on the node to fetch a fresh token.
+- Agent versions are now semantic versions read from waf-panel's `VERSION` file (current: 1.0.0) instead of commit hashes.
+
 ## [1.1.0] - 2026-12-12
 
 - Install from a Komari machine is now the only way to add an agent; manual add is removed.

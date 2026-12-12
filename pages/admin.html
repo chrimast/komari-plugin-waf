@@ -1097,7 +1097,7 @@ async function loadNodes(opt={}){
   let cur=_nodesCache.current_id;
   if(!cur){try{cur=localStorage.getItem(NODE_KEY)||''}catch(e){}}
   if(!nodes.some(n=>n.id===cur)) cur=nodes[0]?nodes[0].id:'';
-  _nodesCache={current_id:cur,nodes,cryptoError:d.cryptoError||'',pluginVersion:d.pluginVersion||''};
+  _nodesCache={current_id:cur,nodes,storageError:d.storageError||'',pluginVersion:d.pluginVersion||''};
   renderNodeList(_nodesCache);
   const foot=$('#sidebarVersion');if(foot)foot.textContent=_nodesCache.pluginVersion?('v'+_nodesCache.pluginVersion):'版本未知';
   return _nodesCache;
@@ -1133,10 +1133,11 @@ function askDialog(o){return new Promise(resolve=>{
 })}
 
 /* ---------- nodes page ---------- */
+function semverGt(a,b){const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return(x[i]||0)>(y[i]||0)}return false}
 function versionCell(n){
   const v=n.version||'';
   if(!v)return '<span class="muted">未知</span>'+(_agentLatest?' <span class="badge badge-warn">建议升级</span>':'');
-  return '<code>'+escapeHtml(v)+'</code>'+(_agentLatest?(v!==_agentLatest?` <span class="badge badge-warn" title="最新 ${escapeHtml(_agentLatest)}">可升级</span>`:' <span class="badge badge-success">最新</span>'):'');
+  return '<code>'+escapeHtml(v)+'</code>'+(_agentLatest?(semverGt(_agentLatest,v)||!/^\d+\.\d+\.\d+$/.test(v)?` <span class="badge badge-warn" title="最新 ${escapeHtml(_agentLatest)}">可升级</span>`:' <span class="badge badge-success">最新</span>'):'');
 }
 function transportCell(n){
   return n.secure?`<span class="badge badge-success" title="证书 SHA-256 指纹 ${escapeHtml(n.fingerprint)}">HTTPS · 固定证书</span>`:'<span class="badge badge-warn" title="明文 HTTP，仅靠 Token 认证">未加密 HTTP</span>';
@@ -1163,7 +1164,7 @@ async function page_nodes(){
   refreshJobs();
 }
 function renderNodesPage(d){
-  const banner=d.cryptoError?`<div class="banner danger">插件的加解密自检失败：${escapeHtml(d.cryptoError)}。已保存的 Token 可能无法读取，请到「插件与安全」查看。</div>`:'';
+  const banner=d.storageError?`<div class="banner danger">插件存储自检失败：${escapeHtml(d.storageError)}。节点和 Token 可能无法保存，请到「插件与安全」查看。</div>`:'';
   setMain(`<h1>节点与安装</h1>${banner}
 <div class="card"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">已安装的 Agent</h3><p class="hint" style="margin:0">只能通过下方「从 Komari 机器安装」添加。升级会保留 Token、证书和端口。</p></div><div class="row"><input id="opTwoFactor" inputmode="numeric" autocomplete="off" placeholder="2FA 验证码（Komari 要求时）" style="width:210px;margin:0"><button class="btn btn-sm" type="button" onclick="refreshNodes()">重新检测</button><button class="btn btn-sm" type="button" onclick="checkAgentLatest(true)">检查 Agent 版本</button></div></div><div id="nodesTable">${nodesTableHtml(d)}</div></div>
 <div class="card"><h3 class="section-title">从 Komari 机器安装 Agent</h3><div id="wizard"></div></div>
@@ -1350,12 +1351,12 @@ async function page_plugin(){
   const seq=_navSeq;
   if(!_nodesCache.pluginVersion){await loadNodes();if(!navRequestAlive(seq))return}
   const d=_nodesCache;
-  const selfcheck=d.cryptoError?`<div class="banner danger">加解密自检失败：${escapeHtml(d.cryptoError)}。Token 无法安全保存，请检查 Komari 插件存储目录的权限。</div>`:'<div class="banner ok">加解密自检通过：Token 可以加密保存并读取。</div>';
+  const selfcheck=d.storageError?`<div class="banner danger">存储自检失败：${escapeHtml(d.storageError)}。节点和 Token 无法保存，请检查 Komari 插件存储目录的权限。</div>`:'<div class="banner ok">存储自检通过：插件存储目录可以写入并读回。</div>';
   setMain(`<h1>插件与安全</h1>
 <div class="card"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">插件更新</h3><p class="hint" style="margin:0">当前 v${escapeHtml(d.pluginVersion||'?')}。更新包从官方 GitHub 发布页下载并校验后，由 Komari 替换并重启插件。</p></div><div class="row"><button class="btn btn-sm" id="pluginCheckBtn" type="button" onclick="checkPluginUpdate()">检查更新</button><button class="btn btn-primary btn-sm" id="pluginInstallBtn" type="button" onclick="installPluginUpdate()" hidden></button></div></div><div class="hint" id="pluginUpdateStatus"></div></div>
 <div class="card"><h3 class="section-title">连接安全</h3><ul class="req-list">
 <li><b>HTTPS + 固定证书</b>：Agent 只提供 HTTPS（TLS 1.2 及以上，自签证书）。安装时机器经 Komari 通道回传证书的 SHA-256 指纹，插件之后只接受指纹一致的证书，中间人无法冒充。</li>
-<li><b>Token</b>：由 Agent 自己随机生成（192 位），不出现在命令行；只在任务输出里回传一次，插件用 AES-256-GCM 加密保存，页面不显示。</li>
+<li><b>Token</b>：由 Agent 自己随机生成（192 位），不出现在命令行；只在任务输出里回传一次，插件保存在权限为 0600 的插件存储目录里（与 KNS 相同），页面不显示，也不会写入日志。</li>
 <li><b>不需要限制来源 IP</b>：没有正确 Token 无法调用任何接口；Agent 模式下控制台页面也是关闭的（返回 403）。</li>
 <li><b>插件侧</b>：仅 Komari 管理员可用；只放行一组固定的 Agent 操作；写操作要求同源；Agent 返回的重定向不会被跟随。</li>
 <li><b>内网 Agent</b>：插件不限制目标地址，内网和 VPN 地址都可以，只要 Komari 服务器连得到。</li>
