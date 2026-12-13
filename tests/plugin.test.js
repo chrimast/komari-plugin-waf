@@ -10,8 +10,19 @@ const Module = require("node:module");
 
 const MACHINE = "123e4567-e89b-42d3-a456-426614174000";
 const OFFLINE = "223e4567-e89b-42d3-a456-426614174000";
-const FP = Array.from({ length: 32 }, (_, i) => (i * 7 + 3).toString(16).padStart(2, "0").toUpperCase().slice(-2)).join(":");
-const FP2 = FP.replace(/^../, "FF");
+function makeCert(name) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waf-cert-"));
+  try {
+    const key = path.join(dir, "k.pem"), crt = path.join(dir, "c.pem");
+    require("node:child_process").execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-keyout", key, "-out", crt, "-subj", "/CN=" + name], { stdio: "ignore" });
+    const pem = fs.readFileSync(crt, "utf8");
+    return { pem, b64: Buffer.from(pem).toString("base64"), fingerprint: new crypto.X509Certificate(pem).fingerprint256 };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+const CERT1 = makeCert("one");
+const CERT2 = makeCert("two");
+const FP = CERT1.fingerprint;
+const FP2 = CERT2.fingerprint;
 const TOKEN = "tok_AbCdEfGhIjKlMnOpQrStUvWx";
 
 function response() {
@@ -19,7 +30,8 @@ function response() {
 }
 
 function infoLine(over) {
-  return "WAFPLUGIN_INFO=" + JSON.stringify({ port: 10087, token: TOKEN, fingerprint: FP, version: "1.0.0", ...over });
+  const cert = over && over.fingerprint === FP2 ? CERT2 : CERT1;
+  return "WAFPLUGIN_INFO=" + JSON.stringify({ port: 10087, token: TOKEN, fingerprint: FP, version: "1.0.0", cert: cert.b64, ...over });
 }
 
 async function withPlugin(fn) {
@@ -230,6 +242,7 @@ test("install: a successful task adds an HTTPS node with a pinned certificate an
     assert.equal((await call("GET", "/admin/nodes")).json.nodes.length, 1, "polling again does not add it twice");
     const disk = JSON.parse(fs.readFileSync(path.join(storage, "waf", "nodes.json"), "utf8"));
     assert.equal(disk.nodes[0].token, TOKEN, "stored as a plain string in the private state file");
+    assert.equal(new crypto.X509Certificate(disk.nodes[0].cert).fingerprint256, FP, "the agent certificate is kept so Komari can trust it");
     assert.equal(fs.existsSync(path.join(storage, "waf", "master.key")), false, "no key file is needed");
     for (const reply of [(await call("GET", "/admin/nodes")).raw, (await call("GET", "/admin/jobs")).raw]) assert.equal(reply.includes(TOKEN), false);
     assert.equal(fs.statSync(path.join(storage, "waf", "nodes.json")).mode & 0o077, 0, "state file is private");
@@ -270,6 +283,9 @@ test("install: a finished command without usable agent info is marked for reconc
     ["bad json", "WAFPLUGIN_INFO={nope}"],
     ["short token", infoLine({ token: "short" })],
     ["bad fingerprint", infoLine({ fingerprint: "zz:11" })],
+    ["certificate that does not match the fingerprint", infoLine({ cert: CERT2.b64 })],
+    ["missing certificate", infoLine({ cert: "" })],
+    ["not a certificate", infoLine({ cert: Buffer.from("hello").toString("base64") })],
     ["bad port", infoLine({ port: 80 })],
   ];
   for (const [name, stdout] of bad) {
@@ -626,4 +642,52 @@ test("the page uses the KNS shell and has no manual-add form or leftovers from t
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../komari-plugin.json"), "utf8"));
   assert.equal(manifest.permissions.allowSystemRPC, true, "installing agents needs Komari machine list and remote exec");
   assert.equal(manifest.pages[0].visibility, "admin");
+});
+
+test("the remote command carries the address for the certificate and the script builds a clock-independent certificate", async () => {
+  const { buildRemoteCommand, REMOTE_SCRIPT } = require("../waf/remote");
+  for (const host of ["203.0.113.20", "2001:db8::5", "node.example.com"]) {
+    assert.match(buildRemoteCommand("install", { port: 10087, host }), new RegExp("bash \"\\$f\" install 10087 0 " + host.replace(/\./g, "\\.")));
+  }
+  assert.doesNotMatch(buildRemoteCommand("uninstall", { port: 10087, removeAutoban: true }), /uninstall 10087 1 /);
+  for (const host of ["", "a b", "x;rm -rf /", "$(id)", "a\nb", "x".repeat(300)]) assert.throws(() => buildRemoteCommand("install", { port: 10087, host }), /invalid_host/, JSON.stringify(host).slice(0, 20));
+  // Komari's TLS runtime always verifies the chain: the certificate needs a SAN and a fixed validity window.
+  assert.match(REMOTE_SCRIPT, /-startdate 20200101000000Z -enddate 21200101000000Z/);
+  assert.match(REMOTE_SCRIPT, /subjectAltName=\$SAN,IP:127\.0\.0\.1/);
+  assert.match(REMOTE_SCRIPT, /\$CHECK "\$HOST"/);
+  assert.match(REMOTE_SCRIPT, /"cert": base64\.b64encode/);
+  assert.equal(/-days 3650/.test(REMOTE_SCRIPT), false, "a certificate whose dates follow the machine clock is what failed before");
+});
+
+test("install sends the machine address so the certificate can name it", async () => {
+  await withPlugin(async ({ call, komari }) => {
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE, port: 10090, host: "10.0.0.8" } });
+    assert.match(komari.execParams.command, /bash "\$f" install 10090 0 10\.0\.0\.8/);
+  });
+  await withPlugin(async ({ call, komari }) => {
+    komari.clients[0] = { uuid: MACHINE, name: "v6", ipv4: "", ipv6: "2001:db8::5" };
+    await call("POST", "/admin/install", { body: { machineUuid: MACHINE } });
+    assert.match(komari.execParams.command, /install 10087 0 2001:db8::5/);
+  });
+});
+
+test("a node without a stored certificate, or whose certificate Komari rejects, tells the operator to upgrade", async () => {
+  await withPlugin(async ({ call, plugin, installNode, storage }) => {
+    const node = await installNode();
+    const file = path.join(storage, "waf", "nodes.json");
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    delete state.nodes[0].cert;
+    fs.writeFileSync(file, JSON.stringify(state));
+    plugin._test.setTransport(null);
+    const missing = (await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes[0];
+    assert.equal(missing.status, "cert");
+    assert.match(missing.message, /升级/);
+    const forwarded = await call("GET", "/admin/agent", { query: { node: node.id, action: "dashboard" } });
+    assert.equal(forwarded.json.code, "agent_certificate");
+    plugin._test.setTransport(async () => { throw new Error("TLS handshake failed: tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2026-12-13T02:00:00Z is after 2026-01-01T00:00:00Z"); });
+    const rejected = (await call("GET", "/admin/nodes", { query: { probe: "1" } })).json.nodes[0];
+    assert.equal(rejected.status, "cert");
+    assert.match(rejected.message, /expired or is not yet valid/);
+    assert.match(rejected.message, /升级/);
+  });
 });

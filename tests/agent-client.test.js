@@ -152,3 +152,15 @@ test("HTTP response parser handles content-length, chunked bodies and junk", () 
   assert.throws(() => parseHttpResponse(Buffer.from("garbage")), /响应格式无效/);
   assert.throws(() => parseHttpResponse(Buffer.from("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n")), /chunked/);
 });
+
+test("pinned TLS: the agent certificate is handed to the TLS runtime as the trust root", async () => {
+  let seen = null;
+  const { EventEmitter } = require("node:events");
+  const connect = (options) => { seen = options; const socket = new EventEmitter(); socket.destroy = () => {}; socket.write = () => {}; setImmediate(() => socket.emit("error", new Error("stop"))); return socket; };
+  await assert.rejects(pinnedRequest({ host: "203.0.113.20", port: 10087, method: "GET", path: "/", headers: {}, fingerprint: "ab".repeat(32), ca: "PEM-TEXT", connect, timeoutMs: 1000 }), /stop/);
+  assert.equal(seen.ca, "PEM-TEXT");
+  assert.equal(seen.servername, undefined, "no SNI for an IP address");
+  await assert.rejects(pinnedRequest({ host: "node.example.com", port: 10087, method: "GET", path: "/", headers: {}, fingerprint: "ab".repeat(32), connect, timeoutMs: 1000 }), /stop/);
+  assert.equal(seen.servername, "node.example.com");
+  assert.equal("ca" in seen, false);
+});

@@ -59,7 +59,7 @@ function parseHttpResponse(buffer) {
 }
 
 function pinnedRequest(options) {
-  const { host, port, fingerprint, method, path: requestPath, headers, body, timeoutMs } = options;
+  const { host, port, fingerprint, method, path: requestPath, headers, body, timeoutMs, ca } = options;
   const connect = options.connect || tls.connect;
   return new Promise((resolve, reject) => {
     const expected = normalizeFingerprint(fingerprint);
@@ -77,6 +77,8 @@ function pinnedRequest(options) {
     timer = setTimeout(() => finish(Object.assign(new Error("连接超时"), { name: "AbortError" })), timeoutMs || 15000);
     const tlsOptions = { host, port, rejectUnauthorized: false, minVersion: "TLSv1.2", ALPNProtocols: ["http/1.1"] };
     if (!net.isIP(host)) tlsOptions.servername = host;
+    // Komari's TLS runtime always verifies the chain and ignores rejectUnauthorized, so the agent's own certificate is the trust root.
+    if (ca) tlsOptions.ca = ca;
     const chunks = [];
     let total = 0;
     try {

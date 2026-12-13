@@ -6,7 +6,7 @@
 // Written without shell parameter braces so it can live inside a template literal.
 
 const REMOTE_SCRIPT = String.raw`#!/bin/bash
-ACTION="$1"; PORT="$2"; REMOVE_AUTOBAN="$3"
+ACTION="$1"; PORT="$2"; REMOVE_AUTOBAN="$3"; HOST="$4"
 PREFIX=/opt/waf-panel
 [ -n "$WAF_PLUGIN_PREFIX" ] && PREFIX="$WAF_PLUGIN_PREFIX"
 UNIT=/etc/systemd/system/waf-panel.service
@@ -22,6 +22,7 @@ die() { printf '[waf-plugin] 错误: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "需要 root 权限"
 case "$ACTION" in install|upgrade|uninstall) ;; *) die "未知操作" ;; esac
 case "$PORT" in ''|*[!0-9]*) die "端口无效" ;; esac
+if [ "$ACTION" != uninstall ]; then case "$HOST" in ''|*[!0-9A-Za-z.:-]*) die "Agent 地址无效" ;; esac; fi
 [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || die "端口无效"
 case "$PREFIX" in */waf-panel) ;; *) die "安装目录无效" ;; esac
 
@@ -60,9 +61,21 @@ say "启用 HTTPS（自签证书）"
 if ! command -v openssl >/dev/null 2>&1; then apt-get install -y openssl >/dev/null 2>&1 </dev/null || true; fi
 command -v openssl >/dev/null 2>&1 || die "缺少 openssl，无法启用 HTTPS"
 mkdir -p "$TLS_DIR" && chmod 700 "$TLS_DIR" || die "无法创建证书目录"
-if [ ! -s "$TLS_DIR/agent.crt" ] || [ ! -s "$TLS_DIR/agent.key" ]; then
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
-    -keyout "$TLS_DIR/agent.key" -out "$TLS_DIR/agent.crt" -subj "/CN=waf-panel-agent" >/dev/null 2>&1 </dev/null || die "生成证书失败"
+# Komari verifies the certificate itself (it ignores rejectUnauthorized), so the certificate must have a
+# SAN for the address Komari connects to and a validity window that does not depend on this machine's clock.
+case "$HOST" in *[!0-9.]*) case "$HOST" in *:*) SAN="IP:$HOST"; CHECK=-checkip ;; *) SAN="DNS:$HOST"; CHECK=-checkhost ;; esac ;; *) SAN="IP:$HOST"; CHECK=-checkip ;; esac
+NEED_CERT=1
+if [ -s "$TLS_DIR/agent.crt" ] && [ -s "$TLS_DIR/agent.key" ] && [ -f "$TLS_DIR/.cert-v2" ]; then
+  if openssl x509 -in "$TLS_DIR/agent.crt" -noout $CHECK "$HOST" 2>/dev/null </dev/null | grep -q 'does match'; then NEED_CERT=0; fi
+fi
+if [ "$NEED_CERT" = 1 ]; then
+  say "生成证书（地址 $HOST）"
+  printf '%s\n' '[ca]' 'default_ca=CA' '[CA]' "database=$TMP/index.txt" "new_certs_dir=$TMP" "serial=$TMP/serial" 'default_md=sha256' 'policy=pol' 'unique_subject=no' 'x509_extensions=ext' '[pol]' 'commonName=supplied' '[ext]' 'basicConstraints=critical,CA:TRUE' 'keyUsage=digitalSignature,keyCertSign' 'extendedKeyUsage=serverAuth' "subjectAltName=$SAN,IP:127.0.0.1" > "$TMP/ca.cnf"
+  : > "$TMP/index.txt"; echo 01 > "$TMP/serial"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$TLS_DIR/agent.key" >/dev/null 2>&1 </dev/null || die "生成证书私钥失败"
+  openssl req -new -key "$TLS_DIR/agent.key" -subj "/CN=waf-panel-agent" -out "$TMP/agent.csr" >/dev/null 2>&1 </dev/null || die "生成证书请求失败"
+  openssl ca -batch -selfsign -notext -config "$TMP/ca.cnf" -in "$TMP/agent.csr" -keyfile "$TLS_DIR/agent.key" -startdate 20200101000000Z -enddate 21200101000000Z -out "$TLS_DIR/agent.crt" >"$TMP/ca.log" 2>&1 </dev/null || { tail -n 5 "$TMP/ca.log" >&2; die "签发证书失败"; }
+  : > "$TLS_DIR/.cert-v2"
 fi
 chmod 600 "$TLS_DIR/agent.key"; chmod 644 "$TLS_DIR/agent.crt"
 sed -i -E 's# --ssl-(keyfile|certfile) [^ ]+##g' "$UNIT"
@@ -95,9 +108,9 @@ LIVE_FP=$(echo | openssl s_client -connect "127.0.0.1:$PORT" 2>/dev/null | opens
 VERSION_URL=$(printf %s "$INSTALLER_URL" | sed 's#install\.sh$#VERSION#')
 VERSION=$(curl -fsSL --max-time 10 "$VERSION_URL" 2>/dev/null </dev/null | tr -d ' \r\n' | head -c 20)
 case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) VERSION= ;; esac
-INFO=$(WAF_PORT="$PORT" WAF_FP="$FILE_FP" WAF_TOKEN="$TOKEN" WAF_VERSION="$VERSION" python3 - <<'PY'
-import json, os
-print(json.dumps({"port": int(os.environ["WAF_PORT"]), "token": os.environ["WAF_TOKEN"], "fingerprint": os.environ["WAF_FP"], "version": os.environ["WAF_VERSION"]}, separators=(",", ":")))
+INFO=$(WAF_PORT="$PORT" WAF_FP="$FILE_FP" WAF_TOKEN="$TOKEN" WAF_VERSION="$VERSION" WAF_CRT="$TLS_DIR/agent.crt" python3 - <<'PY'
+import base64, json, os
+print(json.dumps({"port": int(os.environ["WAF_PORT"]), "token": os.environ["WAF_TOKEN"], "fingerprint": os.environ["WAF_FP"], "version": os.environ["WAF_VERSION"], "cert": base64.b64encode(open(os.environ["WAF_CRT"], "rb").read()).decode()}, separators=(",", ":")))
 PY
 )
 say "完成：HTTPS 已启用"
@@ -110,9 +123,11 @@ function buildRemoteCommand(action, options) {
   const port = Number(settings.port);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("invalid_port");
   const remove = settings.removeAutoban === true ? "1" : "0";
+  const host = String(settings.host == null ? "" : settings.host);
+  if (action !== "uninstall" && !/^[0-9A-Za-z.:-]{1,253}$/.test(host)) throw new Error("invalid_host");
   const encoded = Buffer.from(REMOTE_SCRIPT, "utf8").toString("base64");
   // The script goes to a temp file so the installer cannot swallow it from stdin.
-  return "f=$(mktemp) && printf %s '" + encoded + "' | base64 -d > \"$f\" && bash \"$f\" " + action + " " + port + " " + remove + "; rc=$?; rm -f \"$f\"; exit $rc";
+  return "f=$(mktemp) && printf %s '" + encoded + "' | base64 -d > \"$f\" && bash \"$f\" " + action + " " + port + " " + remove + (host ? " " + host : "") + "; rc=$?; rm -f \"$f\"; exit $rc";
 }
 
 module.exports = { REMOTE_SCRIPT, buildRemoteCommand };

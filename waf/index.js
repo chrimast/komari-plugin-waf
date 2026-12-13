@@ -174,11 +174,12 @@ async function defaultTransport(node, method, requestPath, body, timeoutMs) {
   let parsed;
   try { parsed = new URLConstructor(node.url); } catch (_) { throw new Error("节点地址无效"); }
   if (parsed.protocol !== "https:") return legacyTransport(node, method, requestPath, body, timeoutMs);
+  if (!node.cert) throw Object.assign(new Error("这个节点没有保存证书，Komari 无法校验。请点“升级”重新生成证书。"), { code: "cert_missing" });
   const headers = { authorization: "Bearer " + tokenOf(node) };
   if (body !== undefined) headers["content-type"] = "application/json";
   const response = await pinnedRequest({
     host: String(parsed.hostname || "").replace(/^\[|\]$/g, ""), port: Number(parsed.port || 443), fingerprint: node.fingerprint,
-    method, path: requestPath, headers, body, timeoutMs,
+    method, path: requestPath, headers, body, timeoutMs, ca: node.cert,
   });
   return { status: response.status, text: response.body };
 }
@@ -198,7 +199,8 @@ async function callAgent(node, method, requestPath, body, timeoutMs) {
 
 function failureStatus(error) {
   if (error && error.name === "AbortError") return { online: false, status: "offline", message: "连接超时" };
-  if (error && error.code === "fingerprint_mismatch") return { online: false, status: "cert", message: safeText(error.message, 160) };
+  if (error && (error.code === "fingerprint_mismatch" || error.code === "cert_missing")) return { online: false, status: "cert", message: safeText(error.message, 160) };
+  if (error && /x509|certificate|TLS handshake/i.test(String(error.message || ""))) return { online: false, status: "cert", message: "Komari 无法校验 Agent 证书（" + safeText(String(error.message).replace(/^.*?x509:\s*/i, ""), 90) + "）。请点“升级”重新生成证书。" };
   if (error && error.code === "token_decrypt_failed") return { online: false, status: "auth", message: safeText(error.message, 160) };
   return { online: false, status: "offline", message: safeText(error && error.message || "无法连接", 120) || "无法连接" };
 }
@@ -223,13 +225,13 @@ function findNode(id) {
 function upsertNode(state, fields) {
   let node = state.nodes.find((item) => fields.machineUuid && item.machineUuid === fields.machineUuid) || state.nodes.find((item) => item.url === fields.url);
   if (node) {
-    node.name = fields.name || node.name; node.url = fields.url; node.token = fields.token; node.fingerprint = fields.fingerprint;
+    node.name = fields.name || node.name; node.url = fields.url; node.token = fields.token; node.fingerprint = fields.fingerprint; node.cert = fields.cert || node.cert || "";
     node.machineUuid = fields.machineUuid || node.machineUuid; node.port = fields.port; node.version = fields.version || node.version || "";
     probeCache.delete(node.id);
     return node;
   }
   if (state.nodes.length >= MAX_NODES) fail("too_many_nodes", "节点数量已达上限。", 409);
-  node = { id: "n_" + crypto.randomBytes(4).toString("hex"), name: fields.name, url: fields.url, token: fields.token, fingerprint: fields.fingerprint, machineUuid: fields.machineUuid || "", port: fields.port, version: fields.version || "", createdAt: nowIso() };
+  node = { id: "n_" + crypto.randomBytes(4).toString("hex"), name: fields.name, url: fields.url, token: fields.token, fingerprint: fields.fingerprint, cert: fields.cert || "", machineUuid: fields.machineUuid || "", port: fields.port, version: fields.version || "", createdAt: nowIso() };
   state.nodes.push(node);
   return node;
 }
@@ -282,7 +284,7 @@ async function forward(res, node, method, action, query, body) {
   catch (error) {
     const status = failureStatus(error);
     setProbe(node, status);
-    json(res, 502, { error: true, code: error && error.code === "fingerprint_mismatch" ? "agent_certificate" : error && error.code === "token_decrypt_failed" ? "agent_auth" : "agent_unreachable", message: status.message });
+    json(res, 502, { error: true, code: error && (error.code === "fingerprint_mismatch" || error.code === "cert_missing" || /x509|TLS handshake/i.test(String(error.message || ""))) ? "agent_certificate" : error && error.code === "token_decrypt_failed" ? "agent_auth" : "agent_unreachable", message: status.message });
     return;
   }
   if (answer.status === 401 || answer.status === 403) {
@@ -458,7 +460,16 @@ function extractInfo(result) {
   const port = Number(info.port);
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(token) || !Number.isInteger(port) || port < 1024 || port > 65535 || !validFingerprint(info.fingerprint)) return null;
   const version = /^(\d+\.\d+\.\d+)?$/.test(String(info.version || "")) ? String(info.version || "") : "";
-  return { token, port, fingerprint: displayFingerprint(info.fingerprint), version };
+  let cert = "";
+  try {
+    cert = Buffer.from(String(info.cert || ""), "base64").toString("utf8");
+    const pem = /-----BEGIN CERTIFICATE-----([A-Za-z0-9+\/=\s]+)-----END CERTIFICATE-----/.exec(cert);
+    if (!pem || cert.length > 4000) return null;
+    const der = Buffer.from(pem[1].replace(/\s+/g, ""), "base64");
+    if (normalizeFingerprint(crypto.createHash("sha256").update(der).digest("hex")) !== normalizeFingerprint(info.fingerprint)) return null;
+    cert = "-----BEGIN CERTIFICATE-----\n" + pem[1].replace(/\s+/g, "").match(/.{1,64}/g).join("\n") + "\n-----END CERTIFICATE-----\n";
+  } catch (_) { return null; }
+  return { token, port, fingerprint: displayFingerprint(info.fingerprint), version, cert };
 }
 
 function checkTwoFactor(value) {
@@ -517,6 +528,8 @@ function listJobsRoute(_req, res) {
   json(res, 200, { ok: true, jobs: readState().jobs.slice().reverse().slice(0, 20).map(safeJob) });
 }
 
+function hostOfUrl(url) { const match = /^https?:\/\/\[?([^\]\/]+?)\]?:\d+$/.exec(String(url || "")); return match ? match[1] : ""; }
+
 // Sends the remote command and records what Komari answered. Installs are idempotent, so an unclear outcome can simply be retried.
 async function startRemoteJob(kind, machine, spec) {
   const state = readState();
@@ -526,7 +539,7 @@ async function startRemoteJob(kind, machine, spec) {
   state.jobs.push(job);
   while (state.jobs.length > MAX_JOBS) state.jobs.shift();
   writeState(state);
-  const params = { command: buildRemoteCommand(kind, { port: spec.port, removeAutoban: spec.removeAutoban }), clients: [machine.uuid] };
+  const params = { command: buildRemoteCommand(kind, { port: spec.port, removeAutoban: spec.removeAutoban, host: hostOfUrl(spec.url) }), clients: [machine.uuid] };
   if (spec.twoFactor) params["2fa_code"] = spec.twoFactor;
   let result = null, code = "";
   try { result = await server.call("admin:exec", params); }
@@ -623,7 +636,7 @@ async function pollJobs() {
         const hostPart = /^https:\/\/(.+):\d+$/.exec(job.url || "");
         if (!hostPart) { finish(job, "needs_reconcile", "任务里缺少 Agent 地址，请重试。"); continue; }
         const changedCert = !!existing && !!existing.fingerprint && normalizeFingerprint(existing.fingerprint) !== normalizeFingerprint(info.fingerprint);
-        const node = upsertNode(state, { name: existing ? existing.name : job.machineName, url: "https://" + hostPart[1] + ":" + info.port, token: info.token, fingerprint: info.fingerprint, machineUuid: job.machineUuid, port: info.port, version: info.version });
+        const node = upsertNode(state, { name: existing ? existing.name : job.machineName, url: "https://" + hostPart[1] + ":" + info.port, token: info.token, fingerprint: info.fingerprint, cert: info.cert, machineUuid: job.machineUuid, port: info.port, version: info.version });
         job.nodeId = node.id;
         touched.push(node);
         finish(job, "succeeded", kind === "upgrade" ? "已升级" + (info.version ? "到 " + info.version : "") + (changedCert ? "（证书已更换，指纹已更新）" : "") + "。" : "已安装，节点已加入列表。");

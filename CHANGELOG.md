@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.2] - 2026-12-13
+
+- Fix: agents showed "TLS handshake failed ... x509: certificate has expired or is not yet valid". Komari's TLS runtime ignores `rejectUnauthorized` and always verifies the certificate chain, so the earlier self-signed certificate (no SAN, validity taken from the target machine's clock) could never pass.
+- The agent certificate now names the address Komari connects to (SAN), has a fixed validity window (2020-01-01 to 2120-01-01, independent of the machine clock), and is stored in the plugin and used as the trust root. The SHA-256 pin is still checked.
+- Click "升级" on every node installed by 1.1.0 or 1.1.1: it regenerates the certificate and stores it. Nodes without a stored certificate show a clear message instead of a handshake error.
+
 ## [1.1.1] - 2026-12-12
 
 - Fix: saved agent tokens could not be read back ("无法解密已保存的 Agent Token") and the crypto self-check failed. Tokens are now stored as plain strings in the 0600 plugin storage file, like KNS, and the key file is gone. The self-check now tests that the storage directory is writable.
