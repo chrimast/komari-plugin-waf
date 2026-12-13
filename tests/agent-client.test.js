@@ -164,3 +164,32 @@ test("pinned TLS: the agent certificate is handed to the TLS runtime as the trus
   assert.equal(seen.servername, "node.example.com");
   assert.equal("ca" in seen, false);
 });
+
+// Komari's TLS socket has no getPeerCertificate; it verifies the chain itself against `ca` and sets `authorized`.
+function komariConnect({ authorized }) {
+  const { EventEmitter } = require("node:events");
+  return (options, onConnect) => {
+    const socket = new EventEmitter();
+    socket.authorized = authorized;
+    socket.destroy = () => {};
+    socket.write = (chunk) => {
+      if (String(chunk).startsWith("GET ")) setImmediate(() => { socket.emit("data", Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{"ok":true}\n')); socket.emit("close"); });
+    };
+    setImmediate(onConnect);
+    return socket;
+  };
+}
+
+test("Komari runtime (no getPeerCertificate): the connection is accepted when Komari verified it against the stored certificate", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waf-k-"));
+  try {
+    const material = makeCert(dir, "agent");
+    const base2 = { host: "127.0.0.1", port: 10087, method: "GET", path: "/agent/health", headers: {}, fingerprint: material.fingerprint, timeoutMs: 2000 };
+    const ok = await pinnedRequest({ ...base2, ca: material.cert.toString(), connect: komariConnect({ authorized: true }) });
+    assert.equal(ok.status, 200);
+    await assert.rejects(pinnedRequest({ ...base2, ca: material.cert.toString(), connect: komariConnect({ authorized: false }) }), { code: "fingerprint_mismatch" });
+    await assert.rejects(pinnedRequest({ ...base2, connect: komariConnect({ authorized: true }) }), { code: "fingerprint_mismatch" }, "no stored certificate, nothing to trust");
+    const other = makeCert(dir, "other");
+    await assert.rejects(pinnedRequest({ ...base2, ca: other.cert.toString(), connect: komariConnect({ authorized: true }) }), { code: "fingerprint_mismatch" }, "stored certificate does not match the recorded fingerprint");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

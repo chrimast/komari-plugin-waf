@@ -58,6 +58,12 @@ function parseHttpResponse(buffer) {
   return { status: Number(status[1]), headers, body: body.toString("utf8") };
 }
 
+function pemFingerprint(pem) {
+  const match = /-----BEGIN CERTIFICATE-----([A-Za-z0-9+\/=\s]+)-----END CERTIFICATE-----/.exec(String(pem || ""));
+  if (!match) return "";
+  return normalizeFingerprint(crypto.createHash("sha256").update(Buffer.from(match[1].replace(/\s+/g, ""), "base64")).digest("hex"));
+}
+
 function pinnedRequest(options) {
   const { host, port, fingerprint, method, path: requestPath, headers, body, timeoutMs, ca } = options;
   const connect = options.connect || tls.connect;
@@ -81,12 +87,22 @@ function pinnedRequest(options) {
     if (ca) tlsOptions.ca = ca;
     const chunks = [];
     let total = 0;
-    try {
-      socket = connect(tlsOptions, () => {
+    // Node exposes the peer certificate, so its fingerprint is compared directly. Komari's TLS runtime does not
+    // (no getPeerCertificate); there the handshake is verified against the stored agent certificate as the only
+    // trust root, so only that certificate can complete it. We additionally require that the stored certificate
+    // really has the recorded fingerprint, and that the runtime reports the connection as authorized.
+    const trusted = () => {
+      if (typeof socket.getPeerCertificate === "function") {
         let certificate = null;
         try { certificate = socket.getPeerCertificate(false); } catch (_) {}
         const actual = normalizeFingerprint(certificate && certificate.fingerprint256);
-        if (actual.length !== 64 || !crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected))) {
+        if (actual.length === 64) return crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+      }
+      return !!ca && socket.authorized === true && pemFingerprint(ca) === expected;
+    };
+    try {
+      socket = connect(tlsOptions, () => {
+        if (!trusted()) {
           finish(Object.assign(new Error("证书指纹与安装时记录的不一致，已拒绝连接（可能被中间人替换，或 Agent 证书已更换）"), { code: "fingerprint_mismatch" }));
           return;
         }

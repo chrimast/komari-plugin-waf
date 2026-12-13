@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.3] - 2026-12-13
+
+- Fix: every agent showed "证书不符" even right after a fresh install. Komari's TLS runtime has no `getPeerCertificate`, so the plugin could never read the peer certificate and always reported a fingerprint mismatch. Under Komari the connection is now accepted when Komari itself verified the handshake against the agent certificate stored by the plugin (the only trust root), the stored certificate matches the recorded SHA-256 fingerprint, and the runtime reports the connection as authorized. Outside Komari the peer fingerprint is still compared directly.
+- Fix: after an uninstall (or any finished job) the "已装 Agent" badges in the install wizard stayed until the page was refreshed. The machine list and node table now reload when a job finishes or a record is removed.
+
 ## [1.1.2] - 2026-12-13
 
 - Fix: agents showed "TLS handshake failed ... x509: certificate has expired or is not yet valid". Komari's TLS runtime ignores `rejectUnauthorized` and always verifies the certificate chain, so the earlier self-signed certificate (no SAN, validity taken from the target machine's clock) could never pass.

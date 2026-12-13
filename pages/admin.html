@@ -1199,7 +1199,7 @@ async function forgetNode(id){
   const res=await askDialog({title:'移除记录',body:`只删除插件里关于 <b>${escapeHtml(n.name)}</b> 的记录，不会连接或改动那台机器。`,confirmLabel:'移除记录'});
   if(!res)return;
   const r=await postJson('/nodes/forget',{id});
-  if(r&&r.ok){if(_nodesCache.current_id===id)_nodesCache.current_id='';toast('已移除记录');await loadNodes();renderNodesTable()}
+  if(r&&r.ok){if(_nodesCache.current_id===id)_nodesCache.current_id='';toast('已移除记录');await loadNodes();renderNodesTable();if(_currentPage==='nodes')wizLoadMachines()}
   else toast((r&&r.message)||'移除失败','error');
 }
 
@@ -1286,7 +1286,7 @@ async function refreshJobs(){
     _jobsCache=r.jobs||[];
     for(const j of _jobsCache)_jobStates[j.id]=j.state;
     renderJobsBoxes();
-    if(finished){await loadNodes({probe:true});renderNodesTable()}
+    if(finished){await loadNodes({probe:true});renderNodesTable();if(_currentPage==='nodes')await wizLoadMachines()}
   }
   clearTimeout(_jobsTimer);
   const active=_jobsCache.some(j=>JOB_ACTIVE.includes(j.state));

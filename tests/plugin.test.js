@@ -691,3 +691,11 @@ test("a node without a stored certificate, or whose certificate Komari rejects, 
     assert.match(rejected.message, /升级/);
   });
 });
+
+test("the page reloads the machine list and the node table as soon as a job finishes", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+  const finished = /if\(finished\)\{(.*)\}\n/.exec(page);
+  assert.ok(finished, "refreshJobs has a finished branch");
+  for (const call of ["loadNodes({probe:true})", "renderNodesTable()", "wizLoadMachines()"]) assert.ok(finished[1].includes(call), call);
+  assert.match(page, /已移除记录'\);await loadNodes\(\);renderNodesTable\(\);if\(_currentPage==='nodes'\)wizLoadMachines\(\)/);
+});
