@@ -699,3 +699,13 @@ test("the page reloads the machine list and the node table as soon as a job fini
   for (const call of ["loadNodes({probe:true})", "renderNodesTable()", "wizLoadMachines()"]) assert.ok(finished[1].includes(call), call);
   assert.match(page, /已移除记录'\);await loadNodes\(\);renderNodesTable\(\);if\(_currentPage==='nodes'\)wizLoadMachines\(\)/);
 });
+
+test("the auto-ban page shows the agent's own error and a missing fail2ban instead of 'cannot read data'", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+  assert.match(page, /function showAgentError\(title,r\)/);
+  assert.match(page, /showAgentError\('自动封禁',d\)/);
+  assert.match(page, /showAgentError\('自动封禁',catalog\)/);
+  assert.match(page, /s\.installed===false/);
+  assert.match(page, /apt install fail2ban/);
+  for (const source of [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) assert.doesNotThrow(() => new Function(source));
+});

@@ -800,6 +800,7 @@ function navRequestAlive(seq){return seq===_navSeq}
 function currentNode(){return (_nodesCache.nodes||[]).find(n=>n.id===_nodesCache.current_id)||{id:'',name:'未选择',kind:'remote',online:false,status:'unknown',url:''}}
 function currentNodeUnreachable(){const n=currentNode();return n.online===false&&n.status!=='unknown'}
 function showNodeUnreachable(title){const n=currentNode();const reason=n.status==='auth'?'Token 无效，无法读取这台机器。':(n.message&&n.message!=='尚未检测'?n.message:'Agent 当前离线，无法读取这台机器。');setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><p>${escapeHtml(n.name||n.id)}：${escapeHtml(reason)}</p><p class="hint">这台机器现在读不到数据。可到节点页检查地址和 Token，或点重试再检测一次。</p><div class="row"><button class="btn btn-primary" onclick="nav('nodes')">节点管理</button><button class="btn btn-sm" onclick="retryCurrentNode()">重试</button></div></div>`)}
+function showAgentError(title,r){const n=currentNode();if(n.online===false&&n.status!=='unknown'&&!(r&&r.message))return showNodeUnreachable(title);const msg=(r&&r.message)||'Agent 返回了错误';setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><div class="banner danger">${escapeHtml(n.name||n.id)}：Agent 已连上，但这一项读取失败：${escapeHtml(msg)}</div><div class="row"><button class="btn btn-sm" onclick="retryCurrentNode()">重试</button></div></div>`)}
 function showNoNode(title){setMain(`<h1>${escapeHtml(title)}</h1><div class="card"><p>还没有添加任何 waf-panel Agent。</p><div class="row"><button class="btn btn-primary" onclick="nav('nodes')">去添加</button></div></div>`)}
 function retryCurrentNode(){loadNodes({probe:true}).then(()=>nav(_currentPage))}
 function nodeKindLabel(n){return 'Agent'}
@@ -1011,13 +1012,13 @@ async function testAutobanFilter(){const r=await api('autoban_filter_test',{meth
 async function page_autoban(){
   const seq=_navSeq;
   if(currentNodeUnreachable()){showNodeUnreachable('自动封禁');return;}
-  const d=await api('autoban_config');if(!navRequestAlive(seq))return;if(!d||d.error){showNodeUnreachable('自动封禁');return;}const catalog=await api('autoban_catalog');if(!navRequestAlive(seq))return;if(!catalog||catalog.error){showNodeUnreachable('自动封禁');return;}const c=d.config||{},s=d.status||{};
+  const d=await api('autoban_config');if(!navRequestAlive(seq))return;if(!d||d.error){showAgentError('自动封禁',d);return;}const catalog=await api('autoban_catalog');if(!navRequestAlive(seq))return;if(!catalog||catalog.error){showAgentError('自动封禁',catalog);return;}const c=d.config||{},s=d.status||{};
   _abJails=JSON.parse(JSON.stringify(c.jails||[]));_abFilters=JSON.parse(JSON.stringify(c.custom_filters||[]));_abCatalog=catalog.filters||[];
   const enabled=c.enabled, active=s.output&&/Status for the jail|active|running/i.test(s.output), currentBans=(s.output?.match(/Currently banned:\s*(\d+)/i)||[])[1]||0;
-  const mainJailGenerated=!!d.main_jail_generated;
+  const mainJailGenerated=!!d.main_jail_generated;const f2bMissing=s.installed===false;
   const preset=autobanPresetName(c);
   const presetHint={loose:'10 分钟内打 8 次再封 30 分钟',standard:'10 分钟内打 5 次再封 1 小时',strict:'10 分钟内打 3 次再封 1 天',custom:'当前是自定义阈值，可在高级设置里改'}[preset];
-  setMain(`<div class="autoban-hero"><div><h1>自动封禁</h1><p>反复打网站的 IP 会被暂时封禁。不会修改 1Panel 的 SSH 防护。</p></div></div>
+  setMain(`<div class="autoban-hero"><div><h1>自动封禁</h1><p>反复打网站的 IP 会被暂时封禁。不会修改 1Panel 的 SSH 防护。</p></div></div>${f2bMissing?'<div class="banner warn">这台机器没有安装 fail2ban，自动封禁无法运行。请在机器上执行 <code>apt install fail2ban</code>，再回来保存并应用。</div>':''}
 <div id="abSimpleView" class="card autoban-card autoban-simple">
   <div class="autoban-simple-controls"><div class="autoban-simple-protect"><div class="autoban-simple-status"><span class="badge ${enabled?'badge-success':'badge-danger'}">${enabled?'保护已开启':'保护未开启'}</span><div class="autoban-muted">当前封禁 ${currentBans} 个 IP · Fail2ban ${active?'运行中':'待检查'} · ${c.local_ban?'本机防火墙':''}${c.waf_blacklist?' · WAF 黑名单':''}${c.cloudflare_ban?' · Cloudflare':''}</div></div><button class="btn ${enabled?'btn-danger':'btn-primary'}" onclick="toggleAutobanProtection()">${enabled?'关闭保护':'开启保护'}</button></div><div class="autoban-simple-preset"><label>灵敏度</label><div class="autoban-presets"><button class="btn btn-sm ${preset==='loose'?'btn-primary':''}" onclick="applyAutobanPreset('loose')">宽松</button><button class="btn btn-sm ${preset==='standard'?'btn-primary':''}" onclick="applyAutobanPreset('standard')">标准</button><button class="btn btn-sm ${preset==='strict'?'btn-primary':''}" onclick="applyAutobanPreset('strict')">严格</button></div><div class="hint">${presetHint}</div></div></div>
   <div class="autoban-manual"><div class="form-group"><label>手动操作 IP</label><input id="abManualIp" placeholder="例如 203.0.113.9…" autocomplete="off"></div><button class="btn btn-danger btn-sm" onclick="manualAutoban('ban')">手动封禁</button><button class="btn btn-sm autoban-secondary" onclick="manualAutoban('unban')">手动解封</button></div>

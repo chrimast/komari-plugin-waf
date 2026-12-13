@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.4] - 2026-12-13
+
+- Fix: the auto-ban page showed "读不到数据" on a connected agent. The agent crashed with HTTP 500 when `fail2ban-client` was not installed (fixed in waf-panel 1.0.1, which now reports "未安装 fail2ban" instead). The page now shows the agent's own error message, and a clear banner when fail2ban is missing.
+- Upgrade the node (「升级」) to get agent 1.0.1.
+
 ## [1.1.3] - 2026-12-13
 
 - Fix: every agent showed "证书不符" even right after a fresh install. Komari's TLS runtime has no `getPeerCertificate`, so the plugin could never read the peer certificate and always reported a fingerprint mismatch. Under Komari the connection is now accepted when Komari itself verified the handshake against the agent certificate stored by the plugin (the only trust root), the stored certificate matches the recorded SHA-256 fingerprint, and the runtime reports the connection as authorized. Outside Komari the peer fingerprint is still compared directly.
