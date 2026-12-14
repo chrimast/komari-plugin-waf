@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.5] - 2026-12-14
+
+- Fix: the dashboard map showed only red dots on a grey background with an "API KEY REQUIRED" watermark. CARTO's public tiles now return that placeholder for every request.
+- The map is now a bundled vector world map (`pages/world.js`, country outlines from cf-monitor's `world.zh.json`, Antarctica removed). No online tiles, no key, no external network needed. It is a fixed view of the whole world (no zoom buttons, wheel, drag or touch zoom) that refits when the window is resized. Hovering a country shows its Chinese name and block count; countries with blocks are tinted. Light and dark themes are both styled.
+- The map is 620px high by default (460px under 900px wide, 360px under 600px). The old unconditional 440px rule that overrode the responsive heights is gone.
+- `.card` no longer adds a bottom margin.
+
 ## [1.1.4] - 2026-12-13
 
 - Fix: the auto-ban page showed "读不到数据" on a connected agent. The agent crashed with HTTP 500 when `fail2ban-client` was not installed (fixed in waf-panel 1.0.1, which now reports "未安装 fail2ban" instead). The page now shows the agent's own error message, and a clear banner when fail2ban is missing.

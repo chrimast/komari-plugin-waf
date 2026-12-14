@@ -114,7 +114,7 @@
     /* ===== surfaces ===== */
     section.panel { display:none; }
     section.panel.active { display:block; }
-    .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:20px 22px; margin:0 0 16px; box-shadow:none; }
+    .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:20px 22px; box-shadow:none; }
     .hero { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
     .hero-copy { max-width:680px; }
     .hero h2 { font-size:19px; margin-bottom:4px; }
@@ -439,7 +439,7 @@
 .attack-log-table td:nth-child(1),.attack-log-table td:nth-child(2),.attack-log-table td:nth-child(6),.attack-log-table td:nth-child(7),.attack-log-table td:nth-child(8){white-space:nowrap}
 .cell-clip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dashboard-top{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(360px,.95fr);gap:12px;align-items:stretch;margin-bottom:16px}
-.dashboard-map{height:560px;min-height:0;width:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--alt)}
+.dashboard-map{height:620px;min-height:0;width:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--alt)}
 .dashboard-side{display:grid;grid-template-rows:auto 1fr;gap:10px;min-width:0}
 .dashboard-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}
 .dashboard-stats .card,.dashboard-side>.card{min-width:0;padding:12px}
@@ -687,7 +687,14 @@ td.act-cell{white-space:nowrap}td.act-cell .btn{margin:0 4px 4px 0}
 .btn-row{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
 .node-status-note,.job-msg,.scope-bar .scope-note{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
 .scope-bar.remote{border-left:3px solid var(--blue)}
-.dashboard-map{background:var(--alt);height:440px}
+.dashboard-map{background:var(--alt);height:620px;max-height:max(420px,calc(100vh - 140px))}
+.dashboard-map .geo-country{fill:color-mix(in srgb,var(--ink) 11%,var(--surface));stroke:color-mix(in srgb,var(--ink) 30%,var(--surface));fill-opacity:1}
+html[data-waf-theme="dark"] .dashboard-map .geo-country{fill:color-mix(in srgb,var(--ink) 14%,var(--surface));stroke:color-mix(in srgb,var(--ink) 34%,var(--surface))}
+.dashboard-map .geo-country.hit{fill:color-mix(in srgb,var(--danger) 30%,var(--surface))}
+html[data-waf-theme="dark"] .dashboard-map .geo-country.hit{fill:color-mix(in srgb,var(--danger) 42%,var(--surface))}
+.dashboard-map .geo-country:hover{fill:color-mix(in srgb,var(--primary) 32%,var(--surface))}
+@media(max-width:900px){.dashboard-map{height:460px;min-height:460px}}
+@media(max-width:600px){.dashboard-map{height:360px;min-height:360px}}
 .form-group .hint{margin-top:5px}
 .grid-2 h3{margin-top:0}
 .wiz-actions{margin-top:6px}
@@ -769,6 +776,7 @@ td.act-cell{white-space:nowrap}td.act-cell .btn{margin:0 4px 4px 0}
 </main>
 <div id="toast"></div>
 <script src="./leaflet.js"></script>
+<script src="./world.js"></script>
 <script>
 
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
@@ -871,15 +879,22 @@ async function page_dashboard(){
 }
 
 let _dashboardMap=null,_dashboardMapObserver=null;
+const WORLD_BOUNDS=[[-56,-180],[84,180]];
 function renderDashboardMap(points){
   if(_dashboardMapObserver){_dashboardMapObserver.disconnect();_dashboardMapObserver=null}
   if(_dashboardMap){_dashboardMap.remove();_dashboardMap=null}
   if(!points.length){$('#dashboardMap').innerHTML='<div class="empty">暂无拦截位置数据</div>';return}
-  const map=L.map('dashboardMap',{scrollWheelZoom:false,dragging:false,doubleClickZoom:false,boxZoom:false,keyboard:false,touchZoom:false}).setView([30,20],2);
+  const counts={};points.forEach(p=>{if(p.countryCode)counts[p.countryCode]=(counts[p.countryCode]||0)+(p.count||0)});
+  const map=L.map('dashboardMap',{zoomControl:false,attributionControl:false,scrollWheelZoom:false,dragging:false,doubleClickZoom:false,boxZoom:false,keyboard:false,touchZoom:false,zoomSnap:0}).setView([20,10],1);
   _dashboardMap=map;
-  _dashboardMapObserver=new ResizeObserver(()=>map.invalidateSize({pan:false,animate:false}));
+  const fit=()=>{map.invalidateSize({pan:false,animate:false});map.fitBounds(WORLD_BOUNDS,{animate:false,padding:[4,4]})};
+  _dashboardMapObserver=new ResizeObserver(fit);
   _dashboardMapObserver.observe($('#dashboardMap'));
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{attribution:'© CartoDB',maxZoom:18}).addTo(map);
+  L.geoJSON(window.WAF_WORLD,{
+    style:f=>({className:'geo-country'+(counts[f.properties.c]?' hit':''),weight:.6}),
+    onEachFeature:(f,layer)=>{const n=counts[f.properties.c];layer.bindTooltip(f.properties.n+(n?' · 拦截 '+n+' 次':''),{sticky:true})}
+  }).addTo(map);
+  fit();
   points.forEach(p=>{L.circleMarker([p.lat,p.lon],{radius:Math.min(20,6+Math.log(p.count+1)*3),fillColor:'#dc2626',color:'#991b1b',weight:1,fillOpacity:.7}).addTo(map).bindPopup(`<b>${p.ip}</b><br>${p.country}, ${p.city||''}<br>攻击: ${p.count}次<br>最近: ${p.last_time}`)});
 }
 

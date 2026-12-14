@@ -9,7 +9,7 @@
     "en": "Manage waf-panel agents on many machines from Komari: dashboard, attack logs, bans and IP lists, auto-ban (fail2ban) and block pages."
   },
   "author": "chrimast",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "komari": ">=1.4.3",
   "entry": "script.js",
   "permissions": {

@@ -709,3 +709,64 @@ test("the auto-ban page shows the agent's own error and a missing fail2ban inste
   assert.match(page, /apt install fail2ban/);
   for (const source of [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) assert.doesNotThrow(() => new Function(source));
 });
+
+test("dashboard map is a bundled vector world map with no online tiles", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+  // CARTO's public tiles answer every request with an "API KEY REQUIRED" image and OSM is unreliable from
+  // China, so the world is drawn from data shipped inside the plugin and nothing is fetched for the map.
+  assert.doesNotMatch(page, /cartocdn\.com|openstreetmap\.org|tileLayer/);
+  assert.match(page, /<script src="\.\/world\.js"><\/script>/);
+  assert.match(page, /L\.geoJSON\(/);
+  // Fixed world view: no zoom buttons, wheel, drag, keyboard or touch zoom.
+  const mapCall = /L\.map\('dashboardMap',\{([^}]*)\}/.exec(page);
+  assert.ok(mapCall, "L.map call");
+  for (const option of ["zoomControl:false", "scrollWheelZoom:false", "dragging:false", "doubleClickZoom:false", "boxZoom:false", "keyboard:false", "touchZoom:false", "attributionControl:false"]) assert.ok(mapCall[1].includes(option), option);
+  assert.match(page, /fitBounds\(/);
+  const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+  const rules = [...css.matchAll(/(?:^|[}\s])\.dashboard-map\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.ok(rules.length > 0);
+  // The last unconditional-looking rule must not shrink the map back below the new default.
+  const lastBase = css.lastIndexOf(".dashboard-map{background:var(--alt);height:");
+  assert.ok(lastBase > 0);
+  assert.match(css.slice(lastBase, lastBase + 120), /height:620px/);
+  assert.doesNotMatch(css, /\.dashboard-map\{[^}]*height:(440|560)px/);
+  // Smaller screens come after the default so they still win.
+  const after = css.slice(lastBase);
+  assert.match(after, /@media\s*\(max-width:900px\)\s*\{\s*\.dashboard-map\{[^}]*height:\d+px/);
+  assert.match(after, /@media\s*\(max-width:600px\)\s*\{\s*\.dashboard-map\{[^}]*height:\d+px/);
+});
+
+test("the generic .card rule no longer adds a bottom margin", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+  const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+  const rule = /\n\s*\.card\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, "base .card rule");
+  assert.doesNotMatch(rule[1], /margin\s*:\s*0\s+0\s+16px/);
+  assert.doesNotMatch(rule[1], /margin/);
+});
+
+test("bundled world map data is complete, compact and uses Chinese country names", () => {
+  const file = path.join(__dirname, "../pages/world.js");
+  assert.ok(fs.existsSync(file), "pages/world.js");
+  const source = fs.readFileSync(file, "utf8");
+  assert.ok(source.length < 450 * 1024, "world.js size " + source.length);
+  const sandbox = { window: {} };
+  require("node:vm").runInNewContext(source, sandbox);
+  const world = sandbox.window.WAF_WORLD;
+  assert.equal(world.type, "FeatureCollection");
+  assert.ok(world.features.length >= 200, "features " + world.features.length);
+  const byCode = new Map(world.features.map((f) => [f.properties.c, f.properties.n]));
+  assert.equal(byCode.get("US"), "美国");
+  assert.equal(byCode.get("DE"), "德国");
+  assert.equal(byCode.get("JP"), "日本");
+  assert.equal(byCode.get("CN"), "中国");
+  assert.ok(!byCode.has("AQ"), "Antarctica is left out so the fixed view can fit the inhabited world");
+  for (const feature of world.features) {
+    assert.equal(typeof feature.properties.n, "string");
+    assert.ok(feature.properties.n.length > 0);
+    assert.match(feature.geometry.type, /^(Multi)?Polygon$/);
+  }
+  const latitudes = [];
+  (function walk(c) { if (typeof c[0] === "number") latitudes.push(c[1]); else c.forEach(walk); })(world.features.map((f) => f.geometry.coordinates));
+  assert.ok(Math.min(...latitudes) > -60 && Math.max(...latitudes) < 85);
+});
