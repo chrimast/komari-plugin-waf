@@ -732,6 +732,25 @@ html[data-waf-theme="dark"] .dashboard-map .geo-country.hit{fill:color-mix(in sr
   document.documentElement.dataset.wafEmbed = embed ? "1" : "0";
 })();
 </script>
+<script id="host-grid-fix">
+/* Komari 1.6.2: its sidebar uses the desktop style from 768px, but its Radix grid only gets two columns from 1024px.
+   In between, the content column is sized by the iframe's 300px intrinsic width, so this page was squeezed to
+   300px and pushed to the right edge (phone browsers in desktop mode are 980px wide). Keep Komari's own two column
+   layout (the same one it uses from 1024px) while this page is open. */
+(function (win) {
+  try {
+    var host = win.parent;
+    if (!host || host === win) return;
+    var doc = host.document;
+    if (doc.getElementById("plugin-host-grid-fix")) return;
+    var style = doc.createElement("style");
+    style.id = "plugin-host-grid-fix";
+    style.textContent = "@media (min-width:768px) and (max-width:1023.98px){.km-admin-layout{grid-template-columns:auto 1fr!important}}";
+    doc.head.appendChild(style);
+    win.addEventListener("pagehide", function () { try { style.remove(); } catch (_) {} });
+  } catch (_) {}
+})(window);
+</script>
 </head>
 <body>
 <aside class="sidebar" aria-label="WAF 主导航">
