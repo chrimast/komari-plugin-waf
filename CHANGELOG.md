@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.7] - 2026-12-15
+
+- New: the plugin update is now visible from every page. A silent check at load shows a "有新版本 vX" chip in the top bar (click to open the update page) and a red dot on the "插件与安全" tab; the update page shows the install button straight away.
+- Fix: a failed start-up check stays silent instead of showing an error.
+
 ## [1.1.6] - 2026-12-15
 
 - Fix: the plugin page was squeezed to a 300px column and pushed to the right edge, with a large blank area beside Komari's sidebar, when the browser window was 768px to 1023px wide (a phone in desktop-site mode is about 980px). Komari 1.6.2 switches its sidebar to the desktop style from 768px but only gets its two-column admin layout from 1024px, so the iframe's 300px intrinsic width sized the content column. While the page is open it now keeps Komari's two-column layout in that range, and removes the rule when the page unloads.

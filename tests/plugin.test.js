@@ -770,3 +770,95 @@ test("bundled world map data is complete, compact and uses Chinese country names
   (function walk(c) { if (typeof c[0] === "number") latitudes.push(c[1]); else c.forEach(walk); })(world.features.map((f) => f.geometry.coordinates));
   assert.ok(Math.min(...latitudes) > -60 && Math.max(...latitudes) < 85);
 });
+
+// ---- plugin update is visible from every page and installs through Komari (same flow as KNS) ----
+const wafVm = require("node:vm");
+const WAF_PAGE = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+
+function wafFakeEl() {
+  const classes = new Set();
+  return { hidden: false, disabled: false, textContent: "", title: "", style: {}, listeners: {}, classes,
+    classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }, contains: (name) => classes.has(name) },
+    addEventListener(type, fn) { this.listeners[type] = fn; } };
+}
+function wafUpdateModule({ confirmAnswer = true, check = null, chunk = null } = {}) {
+  const start = WAF_PAGE.indexOf("let _pendingPluginVersion");
+  const end = WAF_PAGE.indexOf("async function page_plugin");
+  assert.ok(start > 0 && end > start, "plugin update block");
+  const els = {};
+  const calls = [];
+  const state = { reloaded: 0, status: [] };
+  const reply = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body, blob: async () => ({ size: 10, slice: (a, b) => ({ size: b - a }) }) });
+  const ctx = {
+    $: (sel) => (els[sel] = els[sel] || wafFakeEl()),
+    getJson: async (route) => { calls.push({ get: route }); if (check instanceof Error) throw check; return check; },
+    askDialog: async () => confirmAnswer,
+    API_BASE: "/api/waf/admin",
+    FormData: class { constructor() { this.parts = {}; } append(k, v) { this.parts[k] = v; } },
+    location: { reload: () => { state.reloaded++; } },
+    setTimeout: (fn) => fn(),
+    nav: (page) => { state.nav = page; },
+    fetch: async (url, options) => {
+      calls.push({ url, body: options && options.body });
+      if (/update-package/.test(url)) return reply({}, true);
+      if (/upload\/init/.test(url)) return reply({ status: "success", data: { upload_id: "u1", chunk_size: 4 } });
+      if (/upload\/chunk/.test(url)) return chunk ? chunk() : reply({ status: "success", data: {} });
+      return reply({ status: "success", data: {} });
+    },
+  };
+  wafVm.runInNewContext(WAF_PAGE.slice(start, end) + "\nthis.__exports = { checkPluginUpdate, autoCheckPluginUpdate, installPluginUpdate };", ctx);
+  return { ...ctx.__exports, els, calls, state };
+}
+
+test("the topbar carries an update chip that is hidden until a newer release exists", () => {
+  assert.match(WAF_PAGE, /<button[^>]*id="updateChip"[^>]*hidden[^>]*>/);
+  assert.match(WAF_PAGE, /\.tab\.has-update/);
+  assert.match(WAF_PAGE, /autoCheckPluginUpdate\(\)/);
+});
+
+test("a silent check at start-up shows the chip and marks the plugin tab when a newer release exists", async () => {
+  const m = wafUpdateModule({ check: { currentVersion: "1.1.6", latestVersion: "1.2.0", updateAvailable: true } });
+  await m.autoCheckPluginUpdate();
+  assert.equal(m.els["#updateChip"].hidden, false);
+  assert.match(m.els["#updateChip"].textContent, /1\.2\.0/);
+  assert.equal(m.els['.tab[data-page="plugin"]'].classes.has("has-update"), true);
+  const none = wafUpdateModule({ check: { currentVersion: "1.2.0", latestVersion: "1.2.0", updateAvailable: false } });
+  await none.autoCheckPluginUpdate();
+  assert.equal(none.els["#updateChip"].hidden, true);
+  assert.equal(none.els['.tab[data-page="plugin"]'].classes.has("has-update"), false);
+});
+
+test("a failing start-up check stays silent", async () => {
+  const m = wafUpdateModule({ check: { error: true, message: "无法检查更新：GitHub 返回 HTTP 403。" } });
+  await m.autoCheckPluginUpdate();
+  assert.equal(m.els["#updateChip"].hidden, true);
+  const thrown = wafUpdateModule({ check: new Error("offline") });
+  await assert.doesNotReject(() => thrown.autoCheckPluginUpdate());
+});
+
+test("clicking the chip opens the plugin page", async () => {
+  const m = wafUpdateModule({ check: { currentVersion: "1.1.6", latestVersion: "1.2.0", updateAvailable: true } });
+  await m.autoCheckPluginUpdate();
+  m.els["#updateChip"].listeners.click();
+  assert.equal(m.state.nav, "plugin");
+});
+
+test("install downloads the verified package and hands it to Komari in chunks, then reloads", async () => {
+  const m = wafUpdateModule({ check: { currentVersion: "1.1.6", latestVersion: "1.2.0", updateAvailable: true } });
+  await m.checkPluginUpdate();
+  await m.installPluginUpdate();
+  const urls = m.calls.filter((c) => c.url).map((c) => c.url.replace("/api/waf/admin", ""));
+  assert.deepEqual(urls, ["/update-package?version=1.2.0", "/api/admin/upload/init", "/api/admin/upload/chunk", "/api/admin/upload/chunk", "/api/admin/upload/chunk", "/api/admin/upload/merge"]);
+  assert.deepEqual(JSON.parse(m.calls.find((c) => /upload\/init/.test(c.url || "")).body), { purpose: "plugin", size: 10, filename: "waf-panel.zip" });
+  assert.equal(m.state.reloaded, 1);
+});
+
+test("a failed chunk cancels the upload and never merges", async () => {
+  const m = wafUpdateModule({ check: { currentVersion: "1.1.6", latestVersion: "1.2.0", updateAvailable: true }, chunk: () => ({ ok: false, status: 500, json: async () => ({ status: "error", message: "磁盘已满" }) }) });
+  await m.checkPluginUpdate();
+  await m.installPluginUpdate();
+  const urls = m.calls.filter((c) => c.url).map((c) => c.url);
+  assert.ok(urls.some((u) => /upload\/cancel/.test(u)));
+  assert.ok(!urls.some((u) => /upload\/merge/.test(u)));
+  assert.equal(m.state.reloaded, 0);
+});

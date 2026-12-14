@@ -60,6 +60,10 @@
     .tab { display:flex; align-items:center; gap:10px; width:100%; min-height:42px; padding:9px 12px; border:0; border-radius:10px; background:transparent; color:var(--ink-2); font:inherit; font-size:13px; font-weight:650; text-align:left; cursor:pointer; transition:background .15s,color .15s; }
     .tab:hover { background:var(--alt); color:var(--ink); }
     .tab.active { background:var(--blue-soft); color:var(--blue); font-weight:750; }
+    .tab.has-update { position:relative; }
+    .tab.has-update::after { content:""; position:absolute; top:7px; right:7px; width:8px; height:8px; border-radius:50%; background:var(--red); box-shadow:0 0 0 2px var(--sidebar); }
+    .update-chip { border:1px solid var(--blue); border-radius:999px; padding:4px 11px; min-height:28px; background:var(--blue-soft); color:var(--blue); font:inherit; font-size:11px; font-weight:750; cursor:pointer; }
+    .update-chip:hover { background:var(--blue); color:#fff; }
     .tab .ico { width:17px; height:17px; flex:none; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
     .tab .txt { min-width:0; }
     .nav-spacer { flex:1; }
@@ -773,6 +777,7 @@ html[data-waf-theme="dark"] .dashboard-map .geo-country.hit{fill:color-mix(in sr
   <header class="topbar">
     <div class="crumb"><strong>WAF</strong><span>/</span><span id="crumbCurrent">节点与安装</span></div>
     <div class="top-actions">
+      <button class="update-chip" id="updateChip" type="button" hidden></button>
       <label class="node-picker">正在管理<select id="nodePicker" aria-label="选择要管理的机器"><option value="">加载中…</option></select></label>
       <span class="theme-state" id="themeState">跟随 Komari</span>
       <div class="seg" id="themeSwitch" role="group" aria-label="页面外观">
@@ -1335,15 +1340,27 @@ async function page_jobs(){
 }
 
 /* ---------- plugin page ---------- */
-let _pendingPluginVersion='';
+let _pendingPluginVersion='',_updateChipBound=false;
 function pluginStatus(text,type){const e=$('#pluginUpdateStatus');if(e){e.textContent=text;e.style.color=type==='error'?'var(--red)':''}}
+function applyPluginUpdate(j){
+  const avail=!!(j&&!j.error&&j.updateAvailable&&/^\d+\.\d+\.\d+$/.test(String(j.latestVersion)));
+  _pendingPluginVersion=avail?j.latestVersion:'';
+  const chip=$('#updateChip');if(chip){chip.hidden=!avail;if(avail)chip.textContent='有新版本 v'+j.latestVersion}
+  const tab=$('.tab[data-page="plugin"]');if(tab)tab.classList.toggle('has-update',avail);
+  const btn=$('#pluginInstallBtn');if(btn){btn.hidden=!avail;if(avail)btn.textContent='安装 v'+j.latestVersion}
+}
+async function autoCheckPluginUpdate(){
+  const chip=$('#updateChip');
+  if(chip&&!_updateChipBound){_updateChipBound=true;chip.addEventListener('click',()=>nav('plugin'))}
+  try{applyPluginUpdate(await getJson('/update/check'))}catch(_){}
+}
 async function checkPluginUpdate(){
-  const btn=$('#pluginInstallBtn');_pendingPluginVersion='';if(btn)btn.hidden=true;
   pluginStatus('正在检查 GitHub 最新发布…');
   const j=await getJson('/update/check');
+  applyPluginUpdate(j);
   if(!j||j.error){pluginStatus((j&&j.message)||'无法检查更新。','error');return}
   if(j.noRelease){pluginStatus('当前 v'+j.currentVersion+'；发布页还没有正式版本。');return}
-  if(j.updateAvailable&&/^\d+\.\d+\.\d+$/.test(j.latestVersion)){_pendingPluginVersion=j.latestVersion;if(btn){btn.textContent='安装 v'+j.latestVersion;btn.hidden=false}pluginStatus('发现新版本 v'+j.latestVersion+'（当前 v'+j.currentVersion+'）。')}
+  if(_pendingPluginVersion)pluginStatus('发现新版本 v'+j.latestVersion+'（当前 v'+j.currentVersion+'）。')
   else if(j.latestVersion&&j.latestVersion!==j.currentVersion)pluginStatus('当前 v'+j.currentVersion+' 高于发布页最新 v'+j.latestVersion+'，不会自动安装。');
   else pluginStatus('当前 v'+j.currentVersion+' 已是最新。');
 }
@@ -1398,6 +1415,7 @@ async function page_plugin(){
 <li><b>仍然开放的面</b>：Agent 端口对外可见，可被扫描和发起 TLS 握手。如需进一步收紧，可在云防火墙里只放行 Komari 服务器的 IP（可选）。</li>
 </ul></div>
 <div class="card"><h3 class="section-title">自检</h3>${selfcheck}</div>`);
+  if(_pendingPluginVersion){const b=$('#pluginInstallBtn');if(b){b.hidden=false;b.textContent='安装 v'+_pendingPluginVersion}pluginStatus('发现新版本 v'+_pendingPluginVersion+'，可以安装更新。')}
 }
 
 /* ---------- theme ---------- */
@@ -1437,6 +1455,7 @@ $$('.tab').forEach(t=>t.addEventListener('click',()=>nav(t.dataset.page)));
 const picker=$('#nodePicker');if(picker)picker.addEventListener('change',e=>switchNode(e.target.value));
 initTheme();
 loadNodes().then(()=>nav(pageFromHash()));
+autoCheckPluginUpdate();
 
 </script>
 </body>
