@@ -76,10 +76,6 @@
     .crumb { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; color:var(--muted); }
     .crumb strong { color:var(--ink-2); font-weight:750; }
     .top-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
-    .seg { display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:var(--alt); }
-    .seg button { border:0; border-radius:7px; padding:6px 10px; background:transparent; color:var(--muted); font:inherit; font-size:11px; font-weight:750; min-height:28px; cursor:pointer; }
-    .seg button[aria-pressed="true"] { background:var(--surface); color:var(--ink); box-shadow:0 1px 4px rgba(15,25,45,.08); }
-    .theme-state { font-size:11px; color:var(--muted); white-space:nowrap; }
 
     /* ===== page head ===== */
     .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:18px; flex-wrap:wrap; margin-bottom:18px; }
@@ -112,8 +108,6 @@
     fieldset { border:0; padding:0; margin:0; }
     .tab:hover { background:var(--alt); color:var(--ink); }
     .tab.active:hover { background:var(--blue-soft); color:var(--blue); }
-    .seg button:hover { background:var(--alt); color:var(--ink); }
-    .seg button[aria-pressed="true"]:hover { background:var(--surface); color:var(--ink); }
 
     /* ===== surfaces ===== */
     section.panel { display:none; }
@@ -382,8 +376,6 @@
       .content { padding:18px 12px 56px; }
       .topbar { height:48px; padding:0 10px; }
       .crumb { display:none; }
-      .theme-state { display:none; }
-      .seg button { padding:5px 8px; }
       .grid,.deploy-protocols,.protocol-fields { grid-template-columns:1fr; }
       .card,.machine-card { padding:14px; border-radius:13px; }
       .metrics { gap:9px; }
@@ -418,6 +410,17 @@
       button { padding:8px 10px; }
       .tab { padding:6px 7px; gap:6px; }
       .tab .txt { display:none; }
+    }
+    /* ===== nav scrolls sideways instead of clipping or wrapping its tabs ===== */
+    html[data-waf-embed="1"] .nav { min-width:0; overflow-x:auto; justify-content:flex-start; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+    html[data-waf-embed="1"] .nav .tab { flex:none; white-space:nowrap; }
+    html[data-waf-embed="1"] .nav .tab:first-child { margin-left:auto; }
+    html[data-waf-embed="1"] .nav::-webkit-scrollbar { display:none; }
+    @media (max-width:820px) {
+      .nav { min-width:0; overflow-x:auto; justify-content:flex-start; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+      .nav .tab { flex:none; white-space:nowrap; }
+      .nav .tab:first-child { margin-left:auto; }
+      .nav::-webkit-scrollbar { display:none; }
     }
     @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
 
@@ -707,7 +710,6 @@ html[data-waf-theme="dark"] .dashboard-map .geo-country.hit{fill:color-mix(in sr
 </style>
 <script>
 (function () {
-  function readSession(k) { try { return window.sessionStorage.getItem(k); } catch (_) { return null; } }
   function readLocal(k) { try { return window.localStorage.getItem(k); } catch (_) { return null; } }
   function systemTheme() { try { return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch (_) { return "light"; } }
   function hostTheme() {
@@ -727,8 +729,7 @@ html[data-waf-theme="dark"] .dashboard-map .geo-country.hit{fill:color-mix(in sr
     if (stored === "dark" || stored === "light") return stored;
     return systemTheme();
   }
-  const preview = readSession("waf-preview-appearance");
-  const theme = preview === "dark" || preview === "light" ? preview : hostTheme();
+  const theme = hostTheme();
   document.documentElement.dataset.wafTheme = theme;
   document.documentElement.style.colorScheme = theme;
   let embed = true;
@@ -779,12 +780,6 @@ html[data-waf-theme="dark"] .dashboard-map .geo-country.hit{fill:color-mix(in sr
     <div class="top-actions">
       <button class="update-chip" id="updateChip" type="button" hidden></button>
       <label class="node-picker">正在管理<select id="nodePicker" aria-label="选择要管理的机器"><option value="">加载中…</option></select></label>
-      <span class="theme-state" id="themeState">跟随 Komari</span>
-      <div class="seg" id="themeSwitch" role="group" aria-label="页面外观">
-        <button type="button" data-theme-choice="auto" aria-pressed="true">跟随</button>
-        <button type="button" data-theme-choice="light" aria-pressed="false">亮色</button>
-        <button type="button" data-theme-choice="dark" aria-pressed="false">暗色</button>
-      </div>
     </div>
   </header>
   <div class="content">
@@ -862,9 +857,17 @@ function scopeBar(kind){
 function setMain(h){let html=String(h);const m=/^\s*<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html);if(m){html=html.slice(m[0].length);setHead(m[1].replace(/<[^>]*>/g,''))}$('#main').innerHTML=scopeBar(_currentPage)+html}
 function pageFromHash(){const raw=(location.hash||'').replace(/^#/,'');return PAGES.includes(raw)?raw:'nodes'}
 function setHead(title){const t=$('#pageTitle'),c=$('#crumbCurrent');if(t)t.textContent=title;if(c)c.textContent=title}
+function revealActiveTab(){
+  const tab=$('.tab.active'),bar=tab&&tab.parentElement;
+  if(!bar||bar.scrollWidth<=bar.clientWidth)return;
+  const t=tab.getBoundingClientRect(),b=bar.getBoundingClientRect();
+  if(t.left<b.left)bar.scrollLeft-=b.left-t.left+8;
+  else if(t.right>b.right)bar.scrollLeft+=t.right-b.right+8;
+}
 function nav(page,skipHash){
   if(!PAGES.includes(page))page='nodes';
   $$('.tab').forEach(t=>{const on=t.dataset.page===page;t.classList.toggle('active',on);if(on)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')});
+  revealActiveTab();
   _currentPage=page;_navSeq++;
   if(!skipHash&&location.hash.replace(/^#/,'')!==page)location.hash=page;
   setHead(PAGE_TITLES[page]);const lead=$('#pageLead');if(lead)lead.textContent=PAGE_LEADS[page]||'';
@@ -1436,15 +1439,10 @@ function wafHostTheme(){
   try{return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}catch(e){return 'light'}
 }
 function applyTheme(){
-  let preview=null;try{preview=sessionStorage.getItem('waf-preview-appearance')}catch(e){}
-  const theme=(preview==='dark'||preview==='light')?preview:wafHostTheme();
+  const theme=wafHostTheme();
   const root=document.documentElement;root.dataset.wafTheme=theme;root.style.colorScheme=theme;
-  $$('[data-theme-choice]').forEach(b=>{const c=b.dataset.themeChoice;b.setAttribute('aria-pressed',String(c==='auto'?!preview:c===preview))});
-  const label=$('#themeState');if(label)label.textContent=preview?('仅本页预览：'+(preview==='dark'?'暗色':'亮色')):('跟随 Komari（'+(theme==='dark'?'暗色':'亮色')+'）');
 }
 function initTheme(){
-  const group=$('#themeSwitch');
-  if(group)group.addEventListener('click',e=>{const b=e.target.closest('[data-theme-choice]');if(!b)return;const c=b.dataset.themeChoice;try{if(c==='auto')sessionStorage.removeItem('waf-preview-appearance');else sessionStorage.setItem('waf-preview-appearance',c)}catch(err){}applyTheme()});
   try{const pw=window.parent&&window.parent!==window?window.parent:null;if(pw&&pw.document&&window.MutationObserver)new MutationObserver(applyTheme).observe(pw.document.documentElement,{attributes:true,attributeFilter:['class','data-theme','data-appearance','style']})}catch(e){}
   try{const mq=matchMedia('(prefers-color-scheme: dark)');if(mq.addEventListener)mq.addEventListener('change',applyTheme)}catch(e){}
   applyTheme();

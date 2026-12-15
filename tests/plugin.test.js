@@ -628,7 +628,7 @@ test("online update: check, download and verify, and every refusal path", async 
 test("the page uses the KNS shell and has no manual-add form or leftovers from the old console", () => {
   const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
   for (const gone of ["/login", "need_login", "submitPassword", "/static/", "'local'", "api/password", "nav-link", "nodes/delete", "addRemoteNode", 'id="nodeToken"', "Agent Token</label>"]) assert.equal(page.includes(gone), false, gone);
-  for (const shell of ['class="sidebar"', 'class="topbar"', 'class="page-head"', 'class="tabs nav"', 'class="brand"', 'id="themeSwitch"', 'id="nodePicker"', "data-waf-theme", "data-waf-embed", "KNS UI v3"]) assert.ok(page.includes(shell), shell);
+  for (const shell of ['class="sidebar"', 'class="topbar"', 'class="page-head"', 'class="tabs nav"', 'class="brand"', 'id="nodePicker"', "data-waf-theme", "data-waf-embed", "KNS UI v3"]) assert.ok(page.includes(shell), shell);
   for (const tab of ["nodes", "dashboard", "logs", "bans", "autoban", "pages", "jobs", "plugin"]) assert.ok(page.includes('data-page="' + tab + '"'), tab);
   assert.match(page, /\/api\/waf\/admin/);
   assert.match(page, /\.\/leaflet\.js/);
@@ -861,4 +861,85 @@ test("a failed chunk cancels the upload and never merges", async () => {
   assert.ok(urls.some((u) => /upload\/cancel/.test(u)));
   assert.ok(!urls.some((u) => /upload\/merge/.test(u)));
   assert.equal(m.state.reloaded, 0);
+});
+
+function earlyThemeScript(page) {
+  const at = page.indexOf("function hostTheme()");
+  assert.ok(at > 0, "early theme script");
+  const open = page.indexOf(">", page.lastIndexOf("<script", at)) + 1;
+  return page.slice(open, page.indexOf("</script>", at));
+}
+function runEarlyTheme(page, { parentClass = "", session = {} } = {}) {
+  const root = { dataset: {}, style: {} };
+  const parentRoot = { cls: parentClass, getAttribute: () => "", classList: { contains: (name) => parentRoot.cls === name } };
+  const observers = [];
+  const mediaListeners = [];
+  const win = {
+    sessionStorage: { getItem: (name) => (name in session ? session[name] : null) },
+    localStorage: { getItem: () => null },
+    matchMedia: () => ({ matches: false, addEventListener: (_type, fn) => mediaListeners.push(fn) }),
+    location: { search: "" },
+    parent: { document: { documentElement: parentRoot }, getComputedStyle: () => ({ colorScheme: "" }) },
+  };
+  win.self = win; win.top = win.parent;
+  class FakeObserver { constructor(cb) { this.cb = cb; observers.push(this); } observe(target, spec) { this.target = target; this.spec = spec; } }
+  wafVm.runInNewContext(earlyThemeScript(page), { window: win, document: { documentElement: root }, URLSearchParams, MutationObserver: FakeObserver });
+  return { root, parentRoot, observers, mediaListeners };
+}
+
+test("the page has no independent theme switch and keeps following Komari while open", () => {
+  assert.doesNotMatch(WAF_PAGE, /themeSwitch|themeState|data-theme-choice|theme-state|preview-appearance/);
+  assert.doesNotMatch(WAF_PAGE, /class="seg"|\.seg\b/);
+  const stale = { "waf-preview-appearance": "dark" };
+  assert.equal(runEarlyTheme(WAF_PAGE, { parentClass: "light", session: stale }).root.dataset.wafTheme, "light", "a preview left by an older version is ignored");
+  const start = WAF_PAGE.indexOf("function wafHostTheme(){");
+  const end = WAF_PAGE.indexOf("/* ---------- start ---------- */");
+  assert.ok(start > 0 && end > start, "theme block");
+  const root = { dataset: {}, style: {} };
+  const parentRoot = { cls: "light", getAttribute: () => "", classList: { contains: (name) => parentRoot.cls === name } };
+  const observers = [];
+  class FakeObserver { constructor(cb) { this.cb = cb; observers.push(this); } observe(target, spec) { this.spec = spec; } }
+  const win = { MutationObserver: FakeObserver, parent: { document: { documentElement: parentRoot }, getComputedStyle: () => ({ colorScheme: "" }) } };
+  const ctx = { window: win, document: { documentElement: root }, $: () => null, $$: () => [], MutationObserver: FakeObserver,
+    sessionStorage: { getItem: () => "dark" }, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+  wafVm.createContext(ctx);
+  wafVm.runInContext(WAF_PAGE.slice(start, end) + "\ninitTheme();", ctx);
+  assert.equal(root.dataset.wafTheme, "light", "a stored preview does not override Komari");
+  assert.equal(observers.length, 1);
+  parentRoot.cls = "dark";
+  observers[0].cb();
+  assert.equal(root.dataset.wafTheme, "dark");
+});
+
+test("narrow widths keep all eight tabs reachable by scrolling the nav sideways", () => {
+  const css = WAF_PAGE.slice(WAF_PAGE.indexOf("<style>"), WAF_PAGE.indexOf("</style>"));
+  assert.match(css, /html\[data-waf-embed="1"\] \.nav \{[^}]*min-width:0[^}]*overflow-x:auto[^}]*\}/);
+  assert.match(css, /html\[data-waf-embed="1"\] \.nav \.tab \{[^}]*flex:none[^}]*white-space:nowrap[^}]*\}/);
+  const narrow = /@media \(max-width:820px\) \{\s*\.nav \{[^}]*min-width:0[^}]*overflow-x:auto[^}]*justify-content:flex-start[^}]*\}\s*\.nav \.tab \{[^}]*flex:none[^}]*white-space:nowrap[^}]*\}/.exec(css);
+  assert.ok(narrow, "scrolling nav rules for max-width:820px");
+  assert.ok(narrow.index > css.indexOf(".nav { justify-content:space-between; }"), "must come after the 560px rule that spreads the tabs");
+  assert.match(css, /\.nav \.tab:first-child \{[^}]*margin-left:auto/);
+  assert.equal((WAF_PAGE.match(/<button class="tab/g) || []).length, 8, "all eight tabs stay in the nav");
+});
+
+test("opening a page scrolls its tab into view inside the nav", () => {
+  const match = /function revealActiveTab\(\)\{[\s\S]*?\n\}/.exec(WAF_PAGE);
+  assert.ok(match, "revealActiveTab");
+  assert.match(WAF_PAGE, /classList\.toggle\('active',on\)[\s\S]*?revealActiveTab\(\);/);
+  function run(bar, tab) {
+    tab.parentElement = bar;
+    const ctx = { $: () => tab };
+    wafVm.createContext(ctx);
+    wafVm.runInContext(match[0] + "\nrevealActiveTab();", ctx);
+  }
+  const rect = (left, right) => () => ({ left, right });
+  const farRight = { scrollWidth: 500, clientWidth: 300, scrollLeft: 0, getBoundingClientRect: rect(50, 350) };
+  run(farRight, { getBoundingClientRect: rect(400, 460) });
+  assert.equal(farRight.scrollLeft, 118);
+  const farLeft = { scrollWidth: 500, clientWidth: 300, scrollLeft: 200, getBoundingClientRect: rect(50, 350) };
+  run(farLeft, { getBoundingClientRect: rect(10, 70) });
+  assert.equal(farLeft.scrollLeft, 152);
+  const fits = { scrollWidth: 300, clientWidth: 300, scrollLeft: 0, getBoundingClientRect: rect(50, 350) };
+  run(fits, { getBoundingClientRect: rect(400, 460) });
+  assert.equal(fits.scrollLeft, 0, "nothing scrolls when every tab already fits");
 });

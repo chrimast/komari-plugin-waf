@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.8] - 2026-12-15
+
+- Fix: on narrow screens the eight navigation tabs no longer get cut off; the tab row scrolls sideways so "插件与安全" and the other last tabs can be reached by swiping. The tab you open is scrolled into view.
+- Removed the page-only theme switch (跟随 / 亮色 / 暗色) from the top bar. The page always follows the Komari theme, reacts when Komari switches, and ignores any preview saved by an older version.
+
 ## [1.1.7] - 2026-12-15
 
 - New: the plugin update is now visible from every page. A silent check at load shows a "有新版本 vX" chip in the top bar (click to open the update page) and a red dot on the "插件与安全" tab; the update page shows the install button straight away.
