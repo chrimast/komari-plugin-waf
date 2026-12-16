@@ -694,7 +694,7 @@ td.act-cell{white-space:nowrap}td.act-cell .btn{margin:0 4px 4px 0}
 .btn-row{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
 .node-status-note,.job-msg,.scope-bar .scope-note{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
 .scope-bar.remote{border-left:3px solid var(--blue)}
-.dashboard-map{background:var(--alt);height:620px;max-height:max(420px,calc(100vh - 140px))}
+.dashboard-map{background:var(--alt);height:620px;max-height:max(420px,calc(100vh - 140px));position:relative;z-index:0;isolation:isolate}
 .dashboard-map .geo-country{fill:color-mix(in srgb,var(--ink) 11%,var(--surface));stroke:color-mix(in srgb,var(--ink) 30%,var(--surface));fill-opacity:1}
 html[data-waf-theme="dark"] .dashboard-map .geo-country{fill:color-mix(in srgb,var(--ink) 14%,var(--surface));stroke:color-mix(in srgb,var(--ink) 34%,var(--surface))}
 .dashboard-map .geo-country.hit{fill:color-mix(in srgb,var(--danger) 30%,var(--surface))}
@@ -917,12 +917,17 @@ function renderDashboardMap(points){
   const fit=()=>{map.invalidateSize({pan:false,animate:false});map.fitBounds(WORLD_BOUNDS,{animate:false,padding:[4,4]})};
   _dashboardMapObserver=new ResizeObserver(fit);
   _dashboardMapObserver.observe($('#dashboardMap'));
+  const names={};(window.WAF_WORLD.features||[]).forEach(f=>{names[f.properties.c]=f.properties.n});
   L.geoJSON(window.WAF_WORLD,{
     style:f=>({className:'geo-country'+(counts[f.properties.c]?' hit':''),weight:.6}),
     onEachFeature:(f,layer)=>{const n=counts[f.properties.c];layer.bindTooltip(f.properties.n+(n?' · 拦截 '+n+' 次':''),{sticky:true})}
   }).addTo(map);
   fit();
-  points.forEach(p=>{L.circleMarker([p.lat,p.lon],{radius:Math.min(20,6+Math.log(p.count+1)*3),fillColor:'#dc2626',color:'#991b1b',weight:1,fillOpacity:.7}).addTo(map).bindPopup(`<b>${p.ip}</b><br>${p.country}, ${p.city||''}<br>攻击: ${p.count}次<br>最近: ${p.last_time}`)});
+  points.forEach(p=>{
+    const total=counts[p.countryCode];
+    const tip=escapeHtml(String(names[p.countryCode]||p.country||'未知'))+(total?' · 拦截 '+total+' 次':'')+'<br>'+escapeHtml(String(p.ip||''))+' · '+(p.count||0)+' 次';
+    L.circleMarker([p.lat,p.lon],{radius:Math.min(14,4+Math.log(p.count+1)*2.2),fillColor:'#dc2626',color:'#991b1b',weight:1,fillOpacity:.45}).addTo(map).bindTooltip(tip,{sticky:true}).bindPopup(`<b>${p.ip}</b><br>${p.country}, ${p.city||''}<br>攻击: ${p.count}次<br>最近: ${p.last_time}`)
+  });
 }
 
 let _logPage=1,_logTotal=0;

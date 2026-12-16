@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.9] - 2026-12-16
+
+- Fix: scrolling the dashboard no longer lets the map slide over the navigation bar; the map now has its own stacking context.
+- Fix: hovering a red dot on the dashboard map now shows the country name, block count and IP. The dots are smaller and more transparent so the country underneath stays visible.
+
 ## [1.1.8] - 2026-12-15
 
 - Fix: on narrow screens the eight navigation tabs no longer get cut off; the tab row scrolls sideways so "插件与安全" and the other last tabs can be reached by swiping. The tab you open is scrolled into view.

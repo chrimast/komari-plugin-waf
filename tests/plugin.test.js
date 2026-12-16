@@ -736,6 +736,27 @@ test("dashboard map is a bundled vector world map with no online tiles", () => {
   assert.match(after, /@media\s*\(max-width:600px\)\s*\{\s*\.dashboard-map\{[^}]*height:\d+px/);
 });
 
+test("dashboard map stays below the navigation and its dots still show the country", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+  const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+  // Leaflet panes use z-index 200-700; without its own stacking context the map paints over the sticky nav.
+  const rule = /\.dashboard-map\s*\{[^}]*isolation:\s*isolate[^}]*\}/.exec(css);
+  assert.ok(rule, "map container must create its own stacking context");
+  assert.match(rule[0], /position:\s*relative/);
+  assert.match(rule[0], /z-index:\s*0/);
+  const fn = page.slice(page.indexOf("function renderDashboardMap"), page.indexOf("function renderDashboardMap") + 2600);
+  // The dot used to swallow the hover, so the country tooltip never showed.
+  const marker = /L\.circleMarker\(([\s\S]*?)\)\.addTo\(map\)([\s\S]*?)\}\);?\n/.exec(fn);
+  assert.ok(marker, "circleMarker call");
+  assert.match(marker[2], /bindTooltip\(/, "dot shows a tooltip on hover");
+  assert.match(fn, /sticky:true/);
+  assert.match(fn, /names\[/, "tooltip uses the country name from the bundled map");
+  const fill = /fillOpacity:\s*([0-9.]+)/.exec(marker[1]);
+  assert.ok(fill && Number(fill[1]) <= 0.5, "dots must be see-through");
+  const radius = /Math\.min\((\d+),/.exec(marker[1]);
+  assert.ok(radius && Number(radius[1]) <= 14, "dots must stay small");
+});
+
 test("the generic .card rule no longer adds a bottom margin", () => {
   const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
   const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
