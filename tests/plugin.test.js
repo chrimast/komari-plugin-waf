@@ -757,6 +757,31 @@ test("dashboard map stays below the navigation and its dots still show the count
   assert.ok(radius && Number(radius[1]) <= 14, "dots must stay small");
 });
 
+test("IPs from the same place share one red dot that lists every IP with its count", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
+  const start = page.indexOf("function groupMapPoints");
+  assert.ok(start > 0, "groupMapPoints helper");
+  const end = page.indexOf("\n}\n", start) + 3;
+  const group = new Function(page.slice(start, end) + "\nreturn groupMapPoints;")();
+  const groups = group([
+    { ip: "1.1.1.1", lat: 31.2, lon: 121.4, country: "China", countryCode: "CN", region: "Shanghai", city: "Shanghai", count: 5, last_time: "a" },
+    { ip: "1.1.1.2", lat: 31.2, lon: 121.4, country: "China", countryCode: "CN", region: "Shanghai", city: "Shanghai", count: 9, last_time: "b" },
+    { ip: "2.2.2.2", lat: 39.9, lon: 116.4, country: "China", countryCode: "CN", region: "Beijing", city: "Beijing", count: 2, last_time: "c" },
+    { ip: "3.3.3.3", lat: 38, lon: -97, country: "United States", countryCode: "US", region: "", city: "", count: 1, last_time: "d" },
+  ]);
+  assert.equal(groups.length, 3, "same place merges, other places stay apart");
+  const sh = groups.find((g) => g.items.length === 2);
+  assert.ok(sh, "Shanghai group");
+  assert.equal(sh.count, 14, "group total");
+  assert.deepEqual(sh.items.map((i) => i.ip), ["1.1.1.2", "1.1.1.1"], "most attacks first");
+  assert.equal(sh.lat, 31.2);
+  assert.equal(sh.countryCode, "CN");
+  const fn = page.slice(page.indexOf("function renderDashboardMap"), page.indexOf("function renderDashboardMap") + 3000);
+  assert.match(fn, /groupMapPoints\(points\)/);
+  assert.match(fn, /g\.items/);
+  assert.doesNotMatch(fn, /points\.forEach\(p=>\{\s*\n\s*const total/);
+});
+
 test("the generic .card rule no longer adds a bottom margin", () => {
   const page = fs.readFileSync(path.join(__dirname, "../pages/admin.html"), "utf8");
   const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.10] - 2026-12-16
+
+- Change: IPs from the same place (country, region and city) now share one red dot on the dashboard map. Hovering shows every IP with its count, most attacks first; clicking opens a scrollable list with the last attack time of each IP. The dot size follows the group total.
+
 ## [1.1.9] - 2026-12-16
 
 - Fix: scrolling the dashboard no longer lets the map slide over the navigation bar; the map now has its own stacking context.

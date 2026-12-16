@@ -923,11 +923,26 @@ function renderDashboardMap(points){
     onEachFeature:(f,layer)=>{const n=counts[f.properties.c];layer.bindTooltip(f.properties.n+(n?' · 拦截 '+n+' 次':''),{sticky:true})}
   }).addTo(map);
   fit();
-  points.forEach(p=>{
-    const total=counts[p.countryCode];
-    const tip=escapeHtml(String(names[p.countryCode]||p.country||'未知'))+(total?' · 拦截 '+total+' 次':'')+'<br>'+escapeHtml(String(p.ip||''))+' · '+(p.count||0)+' 次';
-    L.circleMarker([p.lat,p.lon],{radius:Math.min(14,4+Math.log(p.count+1)*2.2),fillColor:'#dc2626',color:'#991b1b',weight:1,fillOpacity:.45}).addTo(map).bindTooltip(tip,{sticky:true}).bindPopup(`<b>${p.ip}</b><br>${p.country}, ${p.city||''}<br>攻击: ${p.count}次<br>最近: ${p.last_time}`)
+  groupMapPoints(points).forEach(g=>{
+    const total=counts[g.countryCode];
+    const place=[g.region,g.city].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' ');
+    const head=escapeHtml(String(names[g.countryCode]||g.country||'未知'))+(place?' · '+escapeHtml(place):'');
+    const row=i=>escapeHtml(String(i.ip||''))+' · '+(i.count||0)+' 次';
+    const tipRows=g.items.slice(0,8).map(row).join('<br>')+(g.items.length>8?'<br>…另 '+(g.items.length-8)+' 个，点击查看全部':'');
+    const tip='<b>'+head+'</b>'+(total?' · 国家共拦截 '+total+' 次':'')+'<br>'+tipRows;
+    const popup='<b>'+head+'</b><br>共 '+g.items.length+' 个 IP · '+g.count+' 次<div style="max-height:200px;overflow:auto;margin-top:4px">'+g.items.map(i=>row(i)+' <span style="opacity:.6">'+escapeHtml(String(i.last_time||''))+'</span>').join('<br>')+'</div>';
+    L.circleMarker([g.lat,g.lon],{radius:Math.min(14,4+Math.log(g.count+1)*2.2),fillColor:'#dc2626',color:'#991b1b',weight:1,fillOpacity:.45}).addTo(map).bindTooltip(tip,{sticky:true}).bindPopup(popup)
   });
+}
+function groupMapPoints(points){
+  const groups={};
+  (points||[]).forEach(p=>{
+    const key=[p.countryCode||p.country||'',p.region||'',p.city||''].join('|')+(p.region||p.city?'':'|'+Math.round(p.lat)+','+Math.round(p.lon));
+    const g=groups[key]||(groups[key]={lat:p.lat,lon:p.lon,country:p.country,countryCode:p.countryCode,region:p.region,city:p.city,count:0,items:[]});
+    g.count+=p.count||0;
+    g.items.push({ip:p.ip,count:p.count||0,last_time:p.last_time});
+  });
+  return Object.values(groups).map(g=>{g.items.sort((a,b)=>b.count-a.count);return g});
 }
 
 let _logPage=1,_logTotal=0;
