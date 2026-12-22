@@ -493,7 +493,7 @@ pre{background:var(--alt);padding:12px;border-radius:6px;font-size:12px;overflow
 .autoban-stat{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--primary);padding:10px 12px;border-radius:var(--radius)}
 .autoban-stat .value{font-size:20px;font-weight:700}
 .autoban-stat .label{font-size:12px;color:var(--muted);margin-bottom:4px}
-.autoban-policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px;align-items:start}
+.autoban-policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
 .autoban-card{margin-bottom:10px}
 .autoban-card h3{font-size:15px;margin-bottom:3px}
 .autoban-card .hint{color:var(--muted);font-size:12px;line-height:1.45;margin-bottom:8px}
@@ -560,7 +560,7 @@ h1::after{content:"";display:block;width:30px;height:3px;margin-top:9px;border-r
 .dashboard-stats{gap:12px}
 .dashboard-stats .card{padding:16px}
 .dashboard-recent{margin-top:18px}
-.dashboard-grid,.autoban-policy-grid{gap:18px}
+.dashboard-grid{gap:18px}
 .section-title{font-size:15px;font-weight:700;color:var(--text)}
 tr:last-child td{border-bottom:0}
 .autoban-secondary{background:var(--alt);color:var(--text)}
@@ -621,7 +621,7 @@ html{min-height:100%;background:var(--bg)}
 .nodes-setup-grid .form-group{margin-bottom:8px}
 .nodes-setup-grid .form-group label{margin-bottom:4px;font-size:12px}
 .nodes-setup-grid input{min-height:32px;padding:6px 10px}
-.autoban-tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px;align-items:stretch}
+.autoban-tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:stretch}
 .autoban-tools-grid>.card{margin:0;min-width:0;height:100%;display:flex;flex-direction:column}
 .autoban-tools-grid>.card .autoban-status{flex:1;min-height:160px}
 .autoban-tools-grid>.card .form-group{display:flex;flex-direction:column;flex:1;min-height:0}
@@ -1229,8 +1229,8 @@ async function page_nodes(){
 function renderNodesPage(d){
   const banner=d.storageError?`<div class="banner danger">插件存储自检失败：${escapeHtml(d.storageError)}。节点和 Token 可能无法保存，请到「插件与安全」查看。</div>`:'';
   setMain(`<h1>节点与安装</h1>${banner}
-<div class="card"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">已安装的 Agent</h3><p class="hint" style="margin:0">只能通过下方「从 Komari 机器安装」添加。升级会保留 Token、证书和端口。</p></div><div class="row"><input id="opTwoFactor" inputmode="numeric" autocomplete="off" placeholder="2FA 验证码（Komari 要求时）" style="width:210px;margin:0"><button class="btn btn-sm" type="button" onclick="refreshNodes()">重新检测</button><button class="btn btn-sm" type="button" onclick="checkAgentLatest(true)">检查 Agent 版本</button></div></div><div id="nodesTable">${nodesTableHtml(d)}</div></div>
-<div class="card"><h3 class="section-title">从 Komari 机器安装 Agent</h3><div id="wizard"></div></div>
+<div class="card" style="margin-bottom:16px"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">已安装的 Agent</h3><p class="hint" style="margin:0">只能通过下方「从 Komari 机器安装」添加。升级会保留 Token、证书和端口。</p></div><div class="row"><input id="opTwoFactor" inputmode="numeric" autocomplete="off" placeholder="2FA 验证码（Komari 要求时）" style="width:210px;margin:0"><button class="btn btn-sm" type="button" onclick="refreshNodes()">重新检测</button><button class="btn btn-sm" type="button" onclick="checkAgentLatest(true)">检查 Agent 版本</button></div></div><div id="nodesTable">${nodesTableHtml(d)}</div></div>
+<div class="card" style="margin-bottom:16px"><h3 class="section-title">从 Komari 机器安装 Agent</h3><div id="wizard"></div></div>
 <div class="card"><div class="flex"><h3 class="section-title" style="margin:0">最近任务</h3><button class="btn btn-sm" type="button" onclick="refreshJobs()">刷新</button></div><div id="jobsBox"></div></div>`);
   renderWizard();renderJobsBoxes();
 }
@@ -1428,8 +1428,8 @@ async function page_plugin(){
   const d=_nodesCache;
   const selfcheck=d.storageError?`<div class="banner danger">存储自检失败：${escapeHtml(d.storageError)}。节点和 Token 无法保存，请检查 Komari 插件存储目录的权限。</div>`:'<div class="banner ok">存储自检通过：插件存储目录可以写入并读回。</div>';
   setMain(`<h1>插件与安全</h1>
-<div class="card"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">插件更新</h3><p class="muted small" style="margin:4px 0;overflow-wrap:anywhere">GitHub 仓库：<a href="https://github.com/chrimast/komari-plugin-waf" target="_blank" rel="noopener noreferrer">https://github.com/chrimast/komari-plugin-waf</a></p><p class="hint" style="margin:0">当前 v${escapeHtml(d.pluginVersion||'?')}。更新包从官方 GitHub 发布页下载并校验后，由 Komari 替换并重启插件。</p></div><div class="row"><button class="btn btn-sm" id="pluginCheckBtn" type="button" onclick="checkPluginUpdate()">检查更新</button><button class="btn btn-primary btn-sm" id="pluginInstallBtn" type="button" onclick="installPluginUpdate()" hidden></button></div></div><div class="hint" id="pluginUpdateStatus"></div></div>
-<div class="card"><h3 class="section-title">连接安全</h3><ul class="req-list">
+<div class="card" style="margin-bottom:16px"><div class="flex"><div><h3 class="section-title" style="margin:0 0 4px">插件更新</h3><p class="muted small" style="margin:4px 0;overflow-wrap:anywhere">GitHub 仓库：<a href="https://github.com/chrimast/komari-plugin-waf" target="_blank" rel="noopener noreferrer">https://github.com/chrimast/komari-plugin-waf</a></p><p class="hint" style="margin:0">当前 v${escapeHtml(d.pluginVersion||'?')}。更新包从官方 GitHub 发布页下载并校验后，由 Komari 替换并重启插件。</p></div><div class="row"><button class="btn btn-sm" id="pluginCheckBtn" type="button" onclick="checkPluginUpdate()">检查更新</button><button class="btn btn-primary btn-sm" id="pluginInstallBtn" type="button" onclick="installPluginUpdate()" hidden></button></div></div><div class="hint" id="pluginUpdateStatus"></div></div>
+<div class="card" style="margin-bottom:16px"><h3 class="section-title">连接安全</h3><ul class="req-list">
 <li><b>HTTPS + 固定证书</b>：Agent 只提供 HTTPS（TLS 1.2 及以上，自签证书）。安装时机器经 Komari 通道回传证书的 SHA-256 指纹，插件之后只接受指纹一致的证书，中间人无法冒充。</li>
 <li><b>Token</b>：由 Agent 自己随机生成（192 位），不出现在命令行；只在任务输出里回传一次，插件保存在权限为 0600 的插件存储目录里（与 KNS 相同），页面不显示，也不会写入日志。</li>
 <li><b>不需要限制来源 IP</b>：没有正确 Token 无法调用任何接口；Agent 模式下控制台页面也是关闭的（返回 403）。</li>
