@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.11] - 2026-12-22
+
+- 在插件更新栏添加 WAF 的 GitHub 仓库链接。
+
 ## [1.1.10] - 2026-12-16
 
 - Change: IPs from the same place (country, region and city) now share one red dot on the dashboard map. Hovering shows every IP with its count, most attacks first; clicking opens a scrollable list with the last attack time of each IP. The dot size follows the group total.
